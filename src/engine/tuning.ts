@@ -1,0 +1,164 @@
+import type { DifficultyId } from './types';
+
+/**
+ * Single place for balance numbers: money, board targets, growth and injuries.
+ * Change a value here to tune the game. Features read from this object, so new
+ * difficulty levels or modes only need new values, not new code.
+ */
+export const TUNING = {
+  economy: {
+    /** Starting budget (thousands of euros) = base + tier * perTier. */
+    budgetBase: 90,
+    budgetPerTier: 30,
+    /** Extra budget every club gets when a new season starts. */
+    seasonBonus: 8,
+    /** Prize money (thousands of euros) by final league position (0 = champion). */
+    prizeByPosition: [65, 45, 32, 24, 15] as readonly number[],
+    /** Prize money for every lower league position. */
+    defaultPrize: 12,
+    /** League prizes in Division 2 and lower are scaled by this factor. */
+    secondDivisionPrizeFactor: 0.4,
+    /** National Cup prize money (thousands of euros): winner and runner-up. */
+    cupWinnerPrize: 30,
+    cupRunnerUpPrize: 12,
+    /** Prize for winning a cup tie by round (play-in, Round of 16, Quarter-final, Semi-final). */
+    cupRoundPrizes: [1, 2, 4, 8] as readonly number[],
+    /** Base match income (thousands of euros) per match after each round. */
+    homeMatchIncomeMin: 1,
+    homeMatchIncomeMax: 2,
+    awayMatchIncome: 1,
+    /** Home attendance by club strength tier (fans per home match). */
+    attendanceBaseByTier: { 1: 600, 2: 800, 3: 1000, 4: 1200, 5: 1400 } as Record<number, number>,
+    /** Extra home attendance for each facility level above 1 (0.08 = +8%). */
+    attendanceFacilityBonus: 0.08,
+    /** Extra attendance for a cup home match (0.25 = +25%). */
+    attendanceCupBonus: 0.25,
+    /** Ticket income (thousands of euros) per fan at a home match. */
+    ticketPrice: 0.003,
+    /** Sponsor income (thousands of euros) per round: base by division plus a bonus by tier. */
+    sponsorBaseByDivision: { 1: 4.15, 2: 1.65 } as Record<number, number>,
+    sponsorTierBonus: 0.15,
+    /** Sponsor bonus (thousands of euros) when the club meets its board cup target. */
+    sponsorCupBonus: 10,
+    /**
+     * Match income of clubs in Division 2 and lower is scaled by this factor.
+     * This keeps lower-division budgets from growing faster than top-division budgets.
+     */
+    secondDivisionIncomeFactor: 0.9,
+    /** Player wage (thousands of euros per round) = (overall - offset) * rate * division factor. */
+    wageOffset: 35,
+    wageRate: 0.012,
+    /** Minimum wage in Division 1 (thousands of euros per round). It scales with the division factor. */
+    wageMin: 0.1,
+    /** Wage factor by division: lower divisions pay smaller wages, including the minimum wage. */
+    wageDivisionFactor: { 1: 1, 2: 0.75 } as Record<number, number>,
+    /** Extra home match income for each facility level above 1 (0.05 = +5%). */
+    facilityIncomeBonus: 0.05,
+    /** Cost to upgrade a facility from level L to L+1 = base * L. */
+    facilityUpgradeCostBase: 40,
+    facilityMaxLevel: 5,
+    /** Board bonus or cut (thousands of euros) when the league target is met or missed. */
+    boardBonusMet: 15,
+    boardBonusMissed: -10,
+    /** Payment to a club in the season after it is relegated (thousands of euros). */
+    relegationPayment: 25,
+    /** AI clubs upgrade their facility when the cost leaves this much budget (thousands of euros). */
+    aiFacilityUpgradeBuffer: 90,
+    /** Chance per season that an AI club with enough money upgrades its facility. */
+    aiFacilityUpgradeChance: 0.6,
+    /** Board confidence starts here (0-100). */
+    confidenceStart: 50,
+    /** Board confidence changes when the league target is met or missed. */
+    confidenceLeagueMet: 12,
+    confidenceLeagueMissed: -12,
+    /** Board confidence changes when the cup target is met or missed. */
+    confidenceCupMet: 6,
+    confidenceCupMissed: -6,
+    /** At or below this confidence the board gives a warning. */
+    confidenceWarning: 25,
+    /** Confidence at a new club after a sacking. */
+    confidenceAfterNewJob: 50,
+    /** Youth intake: a higher facility gives more and better young players. */
+    youthIntakeFacilityTwoFromLevel: 3,
+    youthIntakeQualityUpFromLevel: 5,
+    youthIntakeQualityDownBelowLevel: 2,
+  },
+  board: {
+    /** League finish the board expects from a club of each strength tier (1 = underdog). */
+    expectedPositionByTier: { 1: 9, 2: 7, 3: 5, 4: 3, 5: 1 } as Record<number, number>,
+    /** Cup round the board expects a club of each tier to reach (5 rounds in a 20-club cup). */
+    cupTargetRoundByTier: { 1: 2, 2: 2, 3: 3, 4: 3, 5: 4 } as Record<number, number>,
+  },
+  competition: {
+    /** Clubs promoted from Division 2 and relegated from Division 1 after each season. */
+    promotionSpots: 2,
+    /** True when the third-last top-division club plays the third second-division club. */
+    promotionPlayoff: true,
+  },
+  growth: {
+    weeklyTrainChance: 0.16,
+    weeklyAgeFactorNarrow: 1.5,
+    weeklyAgeFactorPrime: 1,
+    weeklyAgeFactorVeteran: 0.4,
+    weeklyDeclineFromAge: 32,
+    weeklyDeclineChance: 0.05,
+    balancedFocusMultiplier: 1.1,
+    youthFocusMultiplier: 2,
+    youthFocusMaxAge: 23,
+    seasonDevelopRate: 0.16,
+    seasonAgeFactorYoung: 1.6,
+    seasonAgeFactorPrime: 1,
+    seasonAgeFactorVeteran: 0.45,
+    retireAge: 36,
+  },
+  injuries: {
+    riskLowFitness: 0.055,
+    riskMidFitness: 0.022,
+    riskOkFitness: 0.008,
+    lowFitnessBelow: 55,
+    midFitnessBelow: 70,
+    fitnessFocusMultiplier: 0.6,
+    restRecovery: 8,
+    fitnessFocusRecovery: 14,
+    minMatches: 1,
+    maxMatches: 2,
+  },
+} as const;
+
+export interface DifficultyOption {
+  id: DifficultyId;
+  label: string;
+  description: string;
+  /** Multiplies the starting budget of every club. */
+  budgetMultiplier: number;
+  /** Added to the board's expected finish. Positive = easier target. */
+  targetShift: number;
+}
+
+export const DIFFICULTIES: readonly DifficultyOption[] = [
+  {
+    id: 'easy',
+    label: 'Easy',
+    description: 'More starting money. The board accepts a lower league finish.',
+    budgetMultiplier: 1.25,
+    targetShift: 2,
+  },
+  {
+    id: 'normal',
+    label: 'Normal',
+    description: 'Standard starting money and board target.',
+    budgetMultiplier: 1,
+    targetShift: 0,
+  },
+  {
+    id: 'hard',
+    label: 'Hard',
+    description: 'Less starting money. The board expects a higher league finish.',
+    budgetMultiplier: 0.8,
+    targetShift: -1,
+  },
+];
+
+export function getDifficulty(id: DifficultyId | undefined): DifficultyOption {
+  return DIFFICULTIES.find((d) => d.id === id) ?? DIFFICULTIES[1]!;
+}

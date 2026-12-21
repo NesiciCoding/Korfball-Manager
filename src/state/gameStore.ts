@@ -1,0 +1,1367 @@
+import { create } from 'zustand';
+import {
+  addPlayerToClub,
+  advancePlayoffsToFinal,
+  advanceWorldToNextSeason,
+  applyBoardBonus,
+  applyPostMatchConditions,
+  applyRoundEconomy,
+  applySeasonPrizeMoney,
+  buildDefaultTactics,
+  buildScoutReport,
+  computeSeasonAwards,
+  computeStandings,
+  cupTargetMet,
+  defaultBudgetForTier,
+  ensureClubAvailable,
+  ensurePromotionPlayoff,
+  facilityLevel,
+  facilityUpgradeCost,
+  findAiBuyer,
+  generateLeagueWorld,
+  generatePlayoffBracket,
+  generateTransferMarket,
+  getBoardCupTarget,
+  getBoardTarget,
+  getCupCompetition,
+  getDivisionCompetition,
+  getLeagueCompetitions,
+  getLeagueForClub,
+  getPromotionPlayoffCompetition,
+  getSuperCupCompetition,
+  isBoardTargetMet,
+  isSackedByBoard,
+  leagueFixturePrefix,
+  leaguePrizeForPosition,
+  listAllFixtures,
+  MAX_SQUAD_PER_GENDER,
+  nextBoardConfidence,
+  payCupPrize,
+  payCupRoundPrizes,
+  playerValue,
+  progressCup,
+  roundMoney,
+  runAiFreeAgentSignings,
+  SeededRng,
+  simulateMatch,
+  startingBudgetForTier,
+  TUNING,
+  validateTeamTactics,
+} from '../engine';
+import type {
+  Club,
+  ConditionReport,
+  DifficultyId,
+  Fixture,
+  LeagueCompetition,
+  LeagueWorld,
+  MatchResult,
+  PlayerAttributes,
+  SeasonHistoryEntry,
+  StandingRow,
+  TeamTactics,
+  TrainingFocus,
+} from '../engine';
+import {
+  DEFAULT_SETTINGS,
+  SAVE_VERSION,
+  deleteSaveGame,
+  getSaveGame,
+  listSaveSlots,
+  loadSettingsFromDb,
+  parseImportedSave,
+  putSaveGame,
+  saveSettingsToDb,
+} from './persistence';
+import type {
+  OnboardingState,
+  PlayerSeasonTotals,
+  RoundReview,
+  SaveGameData,
+  SavedMatchSummary,
+  SaveSlotMeta,
+  ThemeId,
+  UserSettings,
+} from './persistence';
+
+export type NavTab =
+  | 'dashboard'
+  | 'squad'
+  | 'tactics'
+  | 'match'
+  | 'transfers'
+  | 'league'
+  | 'help'
+  | 'settings';
+
+function applyThemeAttributes(settings: UserSettings): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.setAttribute('data-theme', settings.theme);
+  document.documentElement.setAttribute('data-density', settings.density);
+}
+
+function accumulatePlayerStats(
+  prev: Record<string, PlayerSeasonTotals>,
+  world: LeagueWorld,
+  result: MatchResult,
+): Record<string, PlayerSeasonTotals> {
+  const next = { ...prev };
+  for (const [playerId, ps] of Object.entries(result.playerStats)) {
+    if (ps.secondsPlayed === 0) continue;
+    const clubId = ps.team === 'home' ? result.homeClubId : result.awayClubId;
+    const clubExists = world.clubs.some((c) => c.id === clubId);
+    if (!clubExists) continue;
+    const existing = next[playerId] ?? {
+      playerId,
+      clubId,
+      matches: 0,
+      goals: 0,
+      assists: 0,
+      rebounds: 0,
+      steals: 0,
+      turnovers: 0,
+      penaltiesScored: 0,
+      penaltiesAttempted: 0,
+      ratingSum: 0,
+    };
+    next[playerId] = {
+      ...existing,
+      matches: existing.matches + 1,
+      goals: existing.goals + ps.goals,
+      assists: existing.assists + ps.assists,
+      rebounds: existing.rebounds + ps.offensiveRebounds + ps.defensiveRebounds,
+      steals: existing.steals + ps.steals,
+      turnovers: existing.turnovers + ps.turnovers,
+      penaltiesScored: existing.penaltiesScored + ps.penaltiesScored,
+      penaltiesAttempted: existing.penaltiesAttempted + ps.penaltiesAttempted,
+      ratingSum: existing.ratingSum + ps.matchRating,
+    };
+  }
+  return next;
+}
+
+/** Number of clubs in one division (used for board targets). */
+function divisionSize(world: LeagueWorld, division: number): number {
+  return Math.max(1, world.clubs.filter((c) => c.division === division).length);
+}
+
+/** Copies the current attributes of every player in a club (for growth tracking). */
+function snapshotAttributes(club: Club): Record<string, PlayerAttributes> {
+  const snapshot: Record<string, PlayerAttributes> = {};
+  for (const p of club.roster) snapshot[p.id] = { ...p.attributes };
+  return snapshot;
+}
+
+function buildNextFixtureSeed(worldSeed: number, fixture: Fixture): number {
+  let hash = worldSeed ^ 0x9e3779b9;
+  for (let i = 0; i < fixture.id.length; i++) {
+    hash = Math.imul(hash ^ fixture.id.charCodeAt(i), 0x85ebca6b);
+  }
+  return (hash >>> 0) || 12345;
+}
+
+/** Event types kept in a saved match report for the timeline. */
+const REPORT_EVENT_TYPES = new Set([
+  'throw_off',
+  'goal',
+  'penalty_awarded',
+  'penalty_scored',
+  'penalty_missed',
+  'free_pass_play',
+  'vak_swap',
+  'timeout',
+  'timeout_end',
+  'halftime',
+  'overtime_start',
+  'fulltime',
+]);
+
+function buildSummary(fixture: Fixture, result: MatchResult): SavedMatchSummary {
+  return {
+    fixtureId: fixture.id,
+    round: fixture.round,
+    stage: fixture.stage,
+    homeClubId: fixture.homeClubId,
+    awayClubId: fixture.awayClubId,
+    homeGoals: result.homeGoals,
+    awayGoals: result.awayGoals,
+    wentToOvertime: result.wentToOvertime,
+    vakSwaps: result.vakSwaps,
+    playerStats: result.playerStats,
+    events: result.events.filter((ev) => REPORT_EVENT_TYPES.has(ev.type)),
+    teamStats: result.teamStats,
+  };
+}
+
+/**
+ * Updates the season history entry with the promotion play-off result once it
+ * is known: the promoted and relegated lists and the managed club flags.
+ */
+function patchHistoryWithPlayoff(
+  history: SeasonHistoryEntry[],
+  world: LeagueWorld,
+  seasonNumber: number,
+  managedClubId: string,
+): void {
+  const playoff = getPromotionPlayoffCompetition(world);
+  const fixture = playoff?.fixture;
+  if (!fixture?.played || !fixture.result) return;
+  const entry = history.find((h) => h.seasonNumber === seasonNumber);
+  if (!entry?.tables) return;
+  const spots = TUNING.competition.promotionSpots;
+  const maxDivision = Math.max(...entry.tables.map((t) => t.division));
+  const promoted = new Set<string>();
+  const relegated = new Set<string>();
+  for (const table of entry.tables) {
+    const count = Math.min(spots, table.standings.length);
+    if (table.division > 1) {
+      for (const row of table.standings.slice(0, count)) promoted.add(row.clubId);
+    }
+    if (table.division < maxDivision) {
+      for (const row of table.standings.slice(table.standings.length - count)) relegated.add(row.clubId);
+    }
+  }
+  if (fixture.result.awayGoals > fixture.result.homeGoals) {
+    promoted.add(fixture.awayClubId);
+    relegated.add(fixture.homeClubId);
+  }
+  entry.promotedClubIds = [...promoted];
+  entry.relegatedClubIds = [...relegated];
+  if (entry.managedDivision !== undefined) {
+    entry.managedPromoted = promoted.has(managedClubId);
+    entry.managedRelegated = relegated.has(managedClubId);
+  }
+}
+
+interface GameStoreState {
+  hydrated: boolean;
+  activeTab: NavTab;
+  settings: UserSettings;
+  saveSlots: SaveSlotMeta[];
+  activeSave: SaveGameData | null;
+  statusMessage: string | null;
+  /** Currently active live match fixture (if the user launched Match Day). */
+  liveFixtureId: string | null;
+
+  hydrate: () => Promise<void>;
+  setActiveTab: (tab: NavTab) => void;
+  clearStatus: () => void;
+  updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
+  toggleDashboardWidget: (key: keyof UserSettings['dashboardWidgets']) => Promise<void>;
+  setTheme: (theme: ThemeId) => Promise<void>;
+
+  startNewCareer: (params: {
+    managerName: string;
+    clubId: string;
+    saveName?: string;
+    seed?: number;
+    theme?: ThemeId;
+    difficulty?: DifficultyId;
+  }) => Promise<void>;
+  loadSave: (saveId: string) => Promise<void>;
+  deleteSave: (saveId: string) => Promise<void>;
+  importSaveJson: (jsonText: string) => Promise<{ ok: boolean; error?: string }>;
+  saveNow: (customName?: string) => Promise<void>;
+  exitToMenu: () => void;
+
+  updateManagedTactics: (nextTactics: TeamTactics) => Promise<{ ok: boolean; errors: string[] }>;
+  setTrainingFocus: (focus: TrainingFocus) => Promise<void>;
+  /** Marks one step of the first-week guide as done. */
+  markOnboardingStep: (step: keyof OnboardingState) => Promise<void>;
+  /** League finish the board expects from the managed club this season. */
+  getBoardTargetPosition: () => number;
+  signFreeAgent: (playerId: string) => Promise<{ ok: boolean; message: string }>;
+  sellPlayer: (playerId: string) => Promise<{ ok: boolean; message: string }>;
+  /** Upgrades the club facility one level and pays the cost from the budget. */
+  upgradeFacility: () => Promise<{ ok: boolean; message: string }>;
+  /** Takes a new job at a lower club after the board has sacked the manager. */
+  takeJobAtClub: (clubId: string) => Promise<void>;
+  startNextSeason: () => Promise<void>;
+  getScoutReport: () => ReturnType<typeof buildScoutReport> | null;
+  getSeasonAwards: () => ReturnType<typeof computeSeasonAwards>;
+  getNextFixtureForManagedClub: () => Fixture | null;
+  launchMatchDay: (fixtureId: string) => void;
+  recordCompletedMatch: (fixtureId: string, result: MatchResult) => Promise<void>;
+  simulateRestOfRound: (excludeFixtureId?: string) => Promise<void>;
+  advanceNextRoundAiOnly: () => Promise<void>;
+
+  getManagedClub: () => Club | null;
+  /** Standings of one division (default: the division of the managed club). */
+  getStandings: (division?: number) => StandingRow[];
+}
+
+export const useGameStore = create<GameStoreState>((set, get) => ({
+  hydrated: false,
+  activeTab: 'dashboard',
+  settings: DEFAULT_SETTINGS,
+  saveSlots: [],
+  activeSave: null,
+  statusMessage: null,
+  liveFixtureId: null,
+
+  hydrate: async () => {
+    const [settings, saveSlots] = await Promise.all([loadSettingsFromDb(), listSaveSlots()]);
+    applyThemeAttributes(settings);
+    set({ hydrated: true, settings, saveSlots });
+  },
+
+  setActiveTab: (tab) => set({ activeTab: tab }),
+  clearStatus: () => set({ statusMessage: null }),
+
+  updateSettings: async (patch) => {
+    const next: UserSettings = {
+      ...get().settings,
+      ...patch,
+      dashboardWidgets: {
+        ...get().settings.dashboardWidgets,
+        ...(patch.dashboardWidgets ?? {}),
+      },
+    };
+    applyThemeAttributes(next);
+    set({ settings: next });
+    await saveSettingsToDb(next);
+  },
+
+  toggleDashboardWidget: async (key) => {
+    const curr = get().settings.dashboardWidgets;
+    await get().updateSettings({
+      dashboardWidgets: {
+        ...curr,
+        [key]: !curr[key],
+      },
+    });
+  },
+
+  setTheme: async (theme) => {
+    await get().updateSettings({ theme });
+  },
+
+  startNewCareer: async ({ managerName, clubId, saveName, seed, theme, difficulty: chosenDifficulty }) => {
+    if (theme) {
+      await get().updateSettings({ theme });
+    }
+    const worldSeed = seed ?? Math.floor(Date.now() % 2147483647);
+    const world = generateLeagueWorld(worldSeed);
+    const difficulty: DifficultyId = chosenDifficulty ?? 'normal';
+    // Difficulty changes the starting budget of every club.
+    world.clubs = world.clubs.map((c) => ({ ...c, budget: startingBudgetForTier(c.tier, difficulty) }));
+    const chosenClub = world.clubs.find((c) => c.id === clubId) ?? world.clubs[0]!;
+    const id = `save-${Date.now()}`;
+    const save: SaveGameData = {
+      id,
+      name: saveName?.trim() || `${chosenClub.name} — ${managerName.trim() || 'Manager'}`,
+      managerName: managerName.trim() || 'Head Coach',
+      managedClubId: chosenClub.id,
+      currentRound: 1,
+      updatedAt: new Date().toISOString(),
+      version: SAVE_VERSION,
+      world,
+      seasonPlayerStats: {},
+      matchSummaries: {},
+      seasonHistory: [],
+      transferMarket: generateTransferMarket(world, new SeededRng((worldSeed ^ 0x51f15e) >>> 0)),
+      difficulty,
+      boardTargetPosition: getBoardTarget(chosenClub, difficulty, divisionSize(world, chosenClub.division)),
+      boardCupTargetRound: getBoardCupTarget(chosenClub),
+      boardConfidence: TUNING.economy.confidenceStart,
+      sacked: false,
+      seasonStartAttributes: snapshotAttributes(chosenClub),
+      onboarding: { squadViewed: false, tacticsSaved: false, firstMatchPlayed: false },
+    };
+    await putSaveGame(save);
+    const saveSlots = await listSaveSlots();
+    set({
+      activeSave: save,
+      saveSlots,
+      activeTab: 'dashboard',
+      liveFixtureId: null,
+      statusMessage: `Career started at ${chosenClub.name}. Welcome, ${save.managerName}!`,
+    });
+  },
+
+  loadSave: async (saveId) => {
+    const save = await getSaveGame(saveId);
+    if (!save) {
+      set({ statusMessage: 'Could not find that save slot in IndexedDB.' });
+      return;
+    }
+    set({
+      activeSave: save,
+      activeTab: 'dashboard',
+      liveFixtureId: null,
+      statusMessage: `Loaded "${save.name}".`,
+    });
+  },
+
+  deleteSave: async (saveId) => {
+    await deleteSaveGame(saveId);
+    const saveSlots = await listSaveSlots();
+    const curr = get().activeSave;
+    set({
+      saveSlots,
+      activeSave: curr?.id === saveId ? null : curr,
+      statusMessage: 'Save deleted from IndexedDB.',
+    });
+  },
+
+  importSaveJson: async (jsonText) => {
+    const parsed = parseImportedSave(jsonText);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    await putSaveGame(parsed.data);
+    const saveSlots = await listSaveSlots();
+    set({
+      activeSave: parsed.data,
+      saveSlots,
+      activeTab: 'dashboard',
+      liveFixtureId: null,
+      statusMessage: `Imported save "${parsed.data.name}".`,
+    });
+    return { ok: true };
+  },
+
+  saveNow: async (customName) => {
+    const curr = get().activeSave;
+    if (!curr) return;
+    const updated: SaveGameData = {
+      ...curr,
+      name: customName?.trim() || curr.name,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updated);
+    const saveSlots = await listSaveSlots();
+    set({ activeSave: updated, saveSlots, statusMessage: `Saved "${updated.name}" to IndexedDB.` });
+  },
+
+  exitToMenu: () => set({ activeSave: null, liveFixtureId: null, activeTab: 'dashboard' }),
+
+  setTrainingFocus: async (focus) => {
+    const save = get().activeSave;
+    if (!save) return;
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === save.managedClubId ? { ...c, trainingFocus: focus } : c,
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({ activeSave: updatedSave, statusMessage: `Training focus set to ${focus}.` });
+  },
+
+  markOnboardingStep: async (step) => {
+    const save = get().activeSave;
+    if (!save || !save.onboarding || save.onboarding[step]) return;
+    const updatedSave: SaveGameData = {
+      ...save,
+      onboarding: { ...save.onboarding, [step]: true },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({ activeSave: updatedSave });
+  },
+
+  signFreeAgent: async (playerId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const listing = (save.transferMarket ?? []).find((l) => l.player.id === playerId);
+    if (!listing) return { ok: false, message: 'Player is no longer on the market.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    if (budget < listing.price) {
+      return { ok: false, message: `Not enough budget. Need ${listing.price}k, have ${budget}k.` };
+    }
+    const sameGender = club.roster.filter((p) => p.gender === listing.player.gender).length;
+    if (sameGender >= MAX_SQUAD_PER_GENDER) {
+      return { ok: false, message: `Squad limit reached (max ${MAX_SQUAD_PER_GENDER} per gender).` };
+    }
+
+    const signedPlayer = { ...structuredClone(listing.player), fitness: 100, injuryMatches: 0 };
+    const nextRoster = [...club.roster, signedPlayer];
+    let nextTactics = club.defaultTactics;
+    try {
+      nextTactics = buildDefaultTactics(nextRoster);
+    } catch {
+      return { ok: false, message: 'Could not build valid tactics for the new squad.' };
+    }
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id
+            ? { ...c, roster: nextRoster, budget: roundMoney(budget - listing.price), defaultTactics: nextTactics }
+            : c,
+        ),
+      },
+      transferMarket: (save.transferMarket ?? []).filter((l) => l.player.id !== playerId),
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({
+      activeSave: updatedSave,
+      statusMessage: `Signed ${signedPlayer.firstName} ${signedPlayer.lastName} for ${listing.price}k.`,
+    });
+    return { ok: true, message: `Signed ${signedPlayer.firstName} ${signedPlayer.lastName}.` };
+  },
+
+  sellPlayer: async (playerId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const player = club.roster.find((p) => p.id === playerId);
+    if (!player) return { ok: false, message: 'Player not found.' };
+    const sameGender = club.roster.filter((p) => p.gender === player.gender).length;
+    if (sameGender <= 5) {
+      return { ok: false, message: 'Keep at least 5 players of each gender.' };
+    }
+    const nextRoster = club.roster.filter((p) => p.id !== playerId);
+    if (nextRoster.filter((p) => p.gender === 'M' && p.injuryMatches === 0).length < 4 ||
+        nextRoster.filter((p) => p.gender === 'F' && p.injuryMatches === 0).length < 4) {
+      return { ok: false, message: 'Need 4 healthy players per gender for two vaks.' };
+    }
+    const fee = playerValue(player);
+    let nextTactics = club.defaultTactics;
+    try {
+      nextTactics = buildDefaultTactics(nextRoster);
+    } catch {
+      return { ok: false, message: 'Could not build valid tactics for the new squad.' };
+    }
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    const world = structuredClone(save.world);
+    const seller = world.clubs.find((c) => c.id === club.id)!;
+    seller.roster = nextRoster;
+    seller.defaultTactics = nextTactics;
+    seller.budget = roundMoney(budget + fee);
+    // An AI club buys the player when one can afford the fee and has room.
+    const buyer = findAiBuyer(world, player, fee, club.id);
+    if (buyer) {
+      buyer.budget = roundMoney((buyer.budget ?? defaultBudgetForTier(buyer.tier)) - fee);
+      addPlayerToClub(buyer, player);
+    }
+    const updatedSave: SaveGameData = {
+      ...save,
+      world,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const buyerText = buyer ? ` to ${buyer.name}` : '';
+    set({
+      activeSave: updatedSave,
+      statusMessage: `Sold ${player.firstName} ${player.lastName}${buyerText} for ${fee}k.`,
+    });
+    return { ok: true, message: `Sold ${player.firstName} ${player.lastName}${buyerText}.` };
+  },
+
+  upgradeFacility: async () => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const cost = facilityUpgradeCost(club);
+    if (cost === null) {
+      return { ok: false, message: `Facility is already at level ${TUNING.economy.facilityMaxLevel}.` };
+    }
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    if (budget < cost) {
+      return { ok: false, message: `Not enough budget. Need €${cost}k, have €${budget}k.` };
+    }
+    const nextLevel = facilityLevel(club) + 1;
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id
+            ? { ...c, facilityLevel: nextLevel, budget: roundMoney(budget - cost) }
+            : c,
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Facility upgraded to level ${nextLevel} for €${cost}k. Home match income is now +${
+      TUNING.economy.facilityIncomeBonus * (nextLevel - 1) * 100
+    }% and home attendance is +${TUNING.economy.attendanceFacilityBonus * (nextLevel - 1) * 100}%.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  takeJobAtClub: async (clubId) => {
+    const save = get().activeSave;
+    if (!save) return;
+    const club = save.world.clubs.find((c) => c.id === clubId);
+    if (!club) return;
+    const updatedSave: SaveGameData = {
+      ...save,
+      managedClubId: clubId,
+      sacked: false,
+      boardConfidence: TUNING.economy.confidenceAfterNewJob,
+      boardTargetPosition: getBoardTarget(club, save.difficulty ?? 'normal', divisionSize(save.world, club.division)),
+      boardCupTargetRound: getBoardCupTarget(club),
+      seasonStartAttributes: snapshotAttributes(club),
+      roundReview: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({
+      activeSave: updatedSave,
+      statusMessage: `You are the new manager of ${club.name}. The board gives you a fresh start.`,
+    });
+  },
+
+  startNextSeason: async () => {
+    const save = get().activeSave;
+    if (!save) return;
+    if (save.sacked) {
+      set({ statusMessage: 'Take a new club before you start the next season.' });
+      return;
+    }
+    const managedLeague = getLeagueForClub(save.world, save.managedClubId);
+    // The top division ends with the Grand Final; lower divisions end with the table.
+    const seasonDecided =
+      managedLeague.division === 1
+        ? Boolean(managedLeague.schedule.playoffs?.championClubId)
+        : managedLeague.schedule.fixtures.every((f) => f.played);
+    if (!seasonDecided) {
+      set({
+        statusMessage:
+          managedLeague.division === 1
+            ? 'Finish the Grand Final before starting the next season.'
+            : 'Finish the league season before starting the next season.',
+      });
+      return;
+    }
+    const promotionPlayoff = getPromotionPlayoffCompetition(save.world);
+    if (
+      promotionPlayoff &&
+      !promotionPlayoff.fixture.played &&
+      (promotionPlayoff.fixture.homeClubId === save.managedClubId ||
+        promotionPlayoff.fixture.awayClubId === save.managedClubId)
+    ) {
+      set({ statusMessage: 'Play the promotion play-off before starting the next season.' });
+      return;
+    }
+    const rng = new SeededRng((save.world.seed ^ (save.world.seasonNumber * 7919)) >>> 0);
+    const nextWorld = advanceWorldToNextSeason(save.world, rng, { excludeClubId: save.managedClubId });
+    const nextManagedClub = nextWorld.clubs.find((c) => c.id === save.managedClubId);
+    // AI clubs sign some free agents from the new market before the manager can.
+    const marketRng = new SeededRng((nextWorld.seed ^ (nextWorld.seasonNumber * 104729)) >>> 0);
+    const market = runAiFreeAgentSignings(
+      nextWorld,
+      generateTransferMarket(nextWorld, marketRng),
+      marketRng,
+    );
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: nextWorld,
+      currentRound: 1,
+      seasonPlayerStats: {},
+      matchSummaries: {},
+      seasonHistory: save.seasonHistory ?? [],
+      transferMarket: market,
+      boardTargetPosition: nextManagedClub
+        ? getBoardTarget(nextManagedClub, save.difficulty ?? 'normal', divisionSize(nextWorld, nextManagedClub.division))
+        : save.boardTargetPosition,
+      boardCupTargetRound: nextManagedClub ? getBoardCupTarget(nextManagedClub) : save.boardCupTargetRound,
+      seasonStartAttributes: nextManagedClub ? snapshotAttributes(nextManagedClub) : {},
+      roundReview: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const saveSlots = await listSaveSlots();
+    const intakeCount = nextManagedClub
+      ? nextManagedClub.roster.filter((p) => p.id.includes(`-intake-s${nextWorld.seasonNumber}-`)).length
+      : 0;
+    set({
+      activeSave: updatedSave,
+      saveSlots,
+      activeTab: 'dashboard',
+      liveFixtureId: null,
+      statusMessage: `Season ${nextWorld.seasonNumber} is ready. Players aged and developed.${
+        intakeCount > 0 ? ` Youth intake: ${intakeCount} new ${intakeCount === 1 ? 'player' : 'players'}.` : ''
+      }`,
+    });
+  },
+
+  getScoutReport: () => {
+    const save = get().activeSave;
+    if (!save) return null;
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    const fixture = get().getNextFixtureForManagedClub();
+    if (!club || !fixture) return null;
+    const oppId = fixture.homeClubId === club.id ? fixture.awayClubId : fixture.homeClubId;
+    const opp = save.world.clubs.find((c) => c.id === oppId);
+    return opp ? buildScoutReport(opp, club) : null;
+  },
+
+  getSeasonAwards: () => {
+    const save = get().activeSave;
+    if (!save) return [];
+    return computeSeasonAwards(save.world, save.seasonPlayerStats);
+  },
+
+  updateManagedTactics: async (nextTactics) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, errors: ['No active save loaded.'] };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, errors: ['Managed club not found.'] };
+    const check = validateTeamTactics(club.roster, nextTactics);
+    if (!check.valid) return { ok: false, errors: check.errors };
+
+    const updatedWorld: LeagueWorld = {
+      ...save.world,
+      clubs: save.world.clubs.map((c) =>
+        c.id === club.id ? { ...c, defaultTactics: structuredClone(nextTactics) } : c,
+      ),
+    };
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: updatedWorld,
+      onboarding: save.onboarding ? { ...save.onboarding, tacticsSaved: true } : save.onboarding,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({ activeSave: updatedSave, statusMessage: 'Tactics saved.' });
+    return { ok: true, errors: [] };
+  },
+
+  getNextFixtureForManagedClub: () => {
+    const save = get().activeSave;
+    if (!save) return null;
+    const id = save.managedClubId;
+
+    // Earliest unplayed fixture of the managed club across league, playoffs and cup.
+    // In the same round a cup match comes before the league match.
+    const order: Record<Fixture['stage'], number> = {
+      supercup: 0,
+      cup: 1,
+      regular: 2,
+      promotion_playoff: 3,
+      playoff_semi: 4,
+      playoff_final: 5,
+    };
+    const upcoming = listAllFixtures(save.world)
+      .filter((f) => !f.played && (f.homeClubId === id || f.awayClubId === id))
+      .sort((a, b) => a.round - b.round || order[a.stage] - order[b.stage]);
+    return upcoming[0] ?? null;
+  },
+
+  launchMatchDay: (fixtureId) => {
+    set({ liveFixtureId: fixtureId, activeTab: 'match' });
+  },
+
+  recordCompletedMatch: async (fixtureId, result) => {
+    const save = get().activeSave;
+    if (!save) return;
+
+    const world = structuredClone(save.world);
+    const managedId = save.managedClubId;
+    const clubMap = new Map(world.clubs.map((c) => [c.id, c]));
+    const managedClub = clubMap.get(managedId);
+    // AI clubs get a fit squad (and valid tactics) before their fixture is simulated.
+    const ensureAvailable = (club: Club) => {
+      if (club.id !== managedId) ensureClubAvailable(club);
+    };
+    // The league competition of the managed club (Division 1 or Division 2).
+    const managedLeague = getLeagueForClub(world, managedId);
+    const schedule = managedLeague.schedule;
+    let targetRound = save.currentRound;
+    let recordedFixture: Fixture | undefined;
+
+    const nextSummaries = { ...save.matchSummaries };
+    const simulatedResults: MatchResult[] = [];
+    const reviewedFixtures: Fixture[] = [];
+    let nextPlayerStats = save.seasonPlayerStats;
+
+    // Marks a fixture as played and records its result, summary, player totals and review line.
+    const recordPlayed = (f: Fixture, res: MatchResult) => {
+      f.played = true;
+      f.result = {
+        homeGoals: res.homeGoals,
+        awayGoals: res.awayGoals,
+        wentToOvertime: res.wentToOvertime,
+        seed: res.seed,
+      };
+      reviewedFixtures.push(f);
+      nextSummaries[f.id] = buildSummary(f, res);
+      simulatedResults.push(res);
+      nextPlayerStats = accumulatePlayerStats(nextPlayerStats, world, res);
+    };
+
+    // Find the fixture in any competition (league, league playoffs or cup).
+    const allFixturesNow = listAllFixtures(world);
+    for (const f of allFixturesNow) {
+      if (f.id === fixtureId) {
+        targetRound = f.round;
+        recordedFixture = f;
+        break;
+      }
+    }
+    // Wages and weekly recovery/training run once per league round, also when
+    // the managed club plays a cup match and a league match in the same round.
+    const roundAlreadyStarted = recordedFixture
+      ? allFixturesNow.some((f) => f.round === targetRound && f.played)
+      : false;
+    if (recordedFixture) recordPlayed(recordedFixture, result);
+
+    // Auto-simulate the remaining AI league matches of this round and earlier in
+    // every division, so all tables stay in sync. Fixtures of the managed club
+    // are never simulated here.
+    if (recordedFixture && recordedFixture.stage === 'regular') {
+      for (const comp of getLeagueCompetitions(world)) {
+        for (const f of comp.schedule.fixtures) {
+          if (f.round > targetRound || f.played) continue;
+          if (f.homeClubId === managedId || f.awayClubId === managedId) continue;
+          const home = clubMap.get(f.homeClubId)!;
+          const away = clubMap.get(f.awayClubId)!;
+          ensureAvailable(home);
+          ensureAvailable(away);
+          const aiRes = simulateMatch(home, away, { seed: buildNextFixtureSeed(world.seed, f) });
+          recordPlayed(f, aiRes);
+        }
+      }
+    }
+
+    // Super Cup (season opener): simulate it once when the managed club is not in it.
+    const superCupComp = getSuperCupCompetition(world);
+    if (superCupComp) {
+      const sc = superCupComp.fixture;
+      const involvesManaged = sc.homeClubId === managedId || sc.awayClubId === managedId;
+      if (!sc.played && !involvesManaged) {
+        const scHome = clubMap.get(sc.homeClubId)!;
+        const scAway = clubMap.get(sc.awayClubId)!;
+        ensureAvailable(scHome);
+        ensureAvailable(scAway);
+        const scRes = simulateMatch(scHome, scAway, {
+          seed: buildNextFixtureSeed(world.seed, sc),
+          allowDraw: false,
+        });
+        recordPlayed(sc, scRes);
+      }
+    }
+
+    // Promotion play-off: exists once both divisions finish the regular season.
+    // AI clubs play it straight away; the manager plays it on Match Day.
+    const promotionPlayoff = ensurePromotionPlayoff(world);
+    if (promotionPlayoff) {
+      const pf = promotionPlayoff.fixture;
+      const involvesManaged = pf.homeClubId === managedId || pf.awayClubId === managedId;
+      if (!pf.played && !involvesManaged) {
+        const pfHome = clubMap.get(pf.homeClubId)!;
+        const pfAway = clubMap.get(pf.awayClubId)!;
+        ensureAvailable(pfHome);
+        ensureAvailable(pfAway);
+        const pfRes = simulateMatch(pfHome, pfAway, {
+          seed: buildNextFixtureSeed(world.seed, pf),
+          allowDraw: false,
+        });
+        recordPlayed(pf, pfRes);
+      }
+    }
+
+    // Top division: regular season -> Playoffs -> Grand Final -> Champion.
+    // Lower divisions have no playoffs: the table winner is the champion.
+    const allRegularDone = schedule.fixtures.every((f) => f.played);
+    if (managedLeague.division === 1 && allRegularDone && !schedule.playoffs) {
+      const leagueIds = world.clubs
+        .filter((c) => c.division === managedLeague.division)
+        .map((c) => c.id);
+      const standings = computeStandings(leagueIds, schedule.fixtures);
+      schedule.playoffs = generatePlayoffBracket(
+        standings,
+        world.seasonNumber,
+        schedule.totalRegularRounds + 1,
+        leagueFixturePrefix(managedLeague.division),
+      );
+    }
+
+    const simulatePlayoffFixture = (pf: Fixture) => {
+      const pfHome = clubMap.get(pf.homeClubId)!;
+      const pfAway = clubMap.get(pf.awayClubId)!;
+      ensureAvailable(pfHome);
+      ensureAvailable(pfAway);
+      const aiRes = simulateMatch(pfHome, pfAway, {
+        seed: buildNextFixtureSeed(world.seed, pf),
+        allowDraw: false,
+      });
+      recordPlayed(pf, aiRes);
+    };
+
+    if (schedule.playoffs) {
+      const p = schedule.playoffs;
+      // When the regular season just finished (or only an AI club is left in the
+      // bracket), simulate all remaining playoff fixtures so the season can end.
+      if (recordedFixture?.stage === 'playoff_semi') {
+        for (const sf of [p.semi1, p.semi2]) {
+          if (!sf.played) simulatePlayoffFixture(sf);
+        }
+      }
+      if (p.semi1.played && p.semi2.played && !p.final) {
+        schedule.playoffs = advancePlayoffsToFinal(p, schedule.totalRegularRounds + 2);
+      }
+      const managedStillAlive = ((): boolean => {
+        const cur = schedule.playoffs;
+        const final = cur.final;
+        if (!final) {
+          return [cur.semi1, cur.semi2].some(
+            (sf) => !sf.played && (sf.homeClubId === managedId || sf.awayClubId === managedId),
+          );
+        }
+        // After a semi-final, the final is still to be played for the managed club.
+        return recordedFixture?.stage !== 'playoff_final' && !final.played &&
+          (final.homeClubId === managedId || final.awayClubId === managedId) &&
+          recordedFixture?.stage === 'playoff_semi';
+      })();
+      if (recordedFixture?.stage === 'regular' || recordedFixture?.stage === 'playoff_semi') {
+        if (!managedStillAlive) {
+          const cur = schedule.playoffs;
+          for (const sf of [cur.semi1, cur.semi2]) {
+            if (!sf.played) simulatePlayoffFixture(sf);
+          }
+          if (cur.semi1.played && cur.semi2.played && !cur.final) {
+            schedule.playoffs = advancePlayoffsToFinal(cur, schedule.totalRegularRounds + 2);
+          }
+          const fin = schedule.playoffs.final;
+          if (fin && !fin.played) simulatePlayoffFixture(fin);
+        }
+      }
+      if (schedule.playoffs.final?.played && schedule.playoffs.final.result) {
+        const fin = schedule.playoffs.final;
+        schedule.playoffs.championClubId =
+          fin.result!.homeGoals > fin.result!.awayGoals ? fin.homeClubId : fin.awayClubId;
+      }
+    }
+
+    // Top division playoffs (when the manager is in another division): run them
+    // with AI results once the regular season is complete. Lower divisions have
+    // no playoffs.
+    for (const comp of getLeagueCompetitions(world)) {
+      if (comp.id === managedLeague.id || comp.division !== 1) continue;
+      const s = comp.schedule;
+      if (!s.fixtures.every((f) => f.played)) continue;
+      if (!s.playoffs) {
+        const compIds = world.clubs.filter((c) => c.division === comp.division).map((c) => c.id);
+        s.playoffs = generatePlayoffBracket(
+          computeStandings(compIds, s.fixtures),
+          world.seasonNumber,
+          s.totalRegularRounds + 1,
+          leagueFixturePrefix(comp.division),
+        );
+      }
+      const p = s.playoffs;
+      for (const sf of [p.semi1, p.semi2]) {
+        if (!sf.played) simulatePlayoffFixture(sf);
+      }
+      if (p.semi1.played && p.semi2.played && !p.final) {
+        s.playoffs = advancePlayoffsToFinal(p, s.totalRegularRounds + 2);
+      }
+      const fin = s.playoffs.final;
+      if (fin && !fin.played) simulatePlayoffFixture(fin);
+      if (s.playoffs.final?.played && s.playoffs.final.result) {
+        const f = s.playoffs.final;
+        s.playoffs.championClubId = f.result!.homeGoals > f.result!.awayGoals ? f.homeClubId : f.awayClubId;
+      }
+    }
+
+    // Cup: play the other cup fixtures of the due cup rounds (AI clubs only) and
+    // draw the next round when a round is complete. The managed club's own cup
+    // fixtures stay unplayed so the manager can play them on Match Day.
+    const cupComp = getCupCompetition(world);
+    let cupPrizePaid: ReturnType<typeof payCupPrize> = null;
+    let cupRoundPayments: ReturnType<typeof payCupRoundPrizes> = [];
+    if (cupComp) {
+      progressCup(
+        cupComp,
+        world.seasonNumber,
+        schedule.totalRegularRounds,
+        targetRound,
+        (cf) => {
+          const cfHome = clubMap.get(cf.homeClubId)!;
+          const cfAway = clubMap.get(cf.awayClubId)!;
+          ensureAvailable(cfHome);
+          ensureAvailable(cfAway);
+          const aiRes = simulateMatch(cfHome, cfAway, {
+            seed: buildNextFixtureSeed(world.seed, cf),
+            allowDraw: false,
+          });
+          recordPlayed(cf, aiRes);
+        },
+        managedId,
+      );
+      // Pay the cup prize money once: a prize for each round won, then the
+      // winner and runner-up prizes when the final is decided.
+      cupRoundPayments = payCupRoundPrizes(world, cupComp);
+      cupPrizePaid = payCupPrize(world, cupComp);
+    }
+
+    // Post-match conditions: fitness load, recovery, injuries, form, morale and training.
+    const postRng = new SeededRng(
+      (world.seed ^ (world.seasonNumber * 7919) ^ (targetRound * 104729) ^ result.seed) >>> 0,
+    );
+    const conditionReport: ConditionReport = { injuries: [], trainingGains: [] };
+    applyPostMatchConditions(world, simulatedResults, postRng, conditionReport, !roundAlreadyStarted);
+    // Match income, gate income, sponsor income and weekly wages for every club.
+    const cupHomeClubIds = reviewedFixtures.filter((f) => f.stage === 'cup').map((f) => f.homeClubId);
+    const economy = applyRoundEconomy(world, simulatedResults, postRng, {
+      chargeWages: !roundAlreadyStarted,
+      cupHomeClubIds,
+    });
+    const managedWagesPaid = economy.wagesByClub[managedId] ?? 0;
+    const managedAttendance = economy.attendanceByClub[managedId] ?? 0;
+    const managedGateIncome = economy.gateByClub[managedId] ?? 0;
+    const managedSponsorIncome = economy.sponsorByClub[managedId] ?? 0;
+
+    // Record season history, awards and prize money once the managed division
+    // is decided (Grand Final in Division 1, final table in lower divisions).
+    const history: SeasonHistoryEntry[] = [...(save.seasonHistory ?? [])];
+    let confidenceAfterSeason: number | undefined;
+    let sackedAfterSeason: boolean | undefined;
+    const leagueCompsNow = getLeagueCompetitions(world);
+    const managedDivision = managedClub?.division ?? 1;
+    const standingsByDivision = new Map(
+      leagueCompsNow.map((comp) => [
+        comp.division,
+        computeStandings(
+          world.clubs.filter((c) => c.division === comp.division).map((c) => c.id),
+          comp.schedule.fixtures,
+        ),
+      ]),
+    );
+    const compFinished = (comp: LeagueCompetition) => comp.schedule.fixtures.every((f) => f.played);
+    const compRunnerUp = (comp: LeagueCompetition): string | undefined => {
+      if (comp.division > 1) return standingsByDivision.get(comp.division)?.[1]?.clubId;
+      const final = comp.schedule.playoffs?.final;
+      if (!final?.result) return undefined;
+      return final.result.homeGoals > final.result.awayGoals ? final.awayClubId : final.homeClubId;
+    };
+    const compChampion = (comp: LeagueCompetition): string | undefined => {
+      if (comp.division > 1) {
+        return compFinished(comp) ? standingsByDivision.get(comp.division)?.[0]?.clubId : undefined;
+      }
+      return comp.schedule.playoffs?.championClubId;
+    };
+    const champion = compChampion(managedLeague);
+    if (champion && !history.some((h) => h.seasonNumber === world.seasonNumber)) {
+      const managedComp = leagueCompsNow.find((c) => c.division === managedDivision) ?? managedLeague;
+      const standings = standingsByDivision.get(managedDivision)!;
+      const runnerUp = compRunnerUp(managedComp);
+      const managedIndex = standings.findIndex((row) => row.clubId === managedId);
+      const managedPosition = managedIndex >= 0 ? managedIndex + 1 : undefined;
+      const targetPosition =
+        save.boardTargetPosition ??
+        (managedClub
+          ? getBoardTarget(managedClub, save.difficulty ?? 'normal', standings.length)
+          : undefined);
+      const targetMet =
+        managedPosition !== undefined && targetPosition !== undefined
+          ? isBoardTargetMet(managedPosition, targetPosition)
+          : undefined;
+      const boardBonus = targetMet !== undefined ? applyBoardBonus(world, managedId, targetMet) : undefined;
+      const spots = TUNING.competition.promotionSpots;
+      const maxDivision = Math.max(...leagueCompsNow.map((c) => c.division));
+      const managedPromoted =
+        managedDivision > 1 && managedPosition !== undefined && managedPosition <= spots;
+      const managedRelegated =
+        managedDivision < maxDivision &&
+        managedPosition !== undefined &&
+        managedPosition > standings.length - spots;
+
+      // Whole-world summary: every division's champion, runner-up and table,
+      // the promoted and relegated clubs, and both cup finalists.
+      const divisionResults: NonNullable<SeasonHistoryEntry['divisionResults']> = [];
+      const tables: NonNullable<SeasonHistoryEntry['tables']> = [];
+      const promotedClubIds: string[] = [];
+      const relegatedClubIds: string[] = [];
+      for (const comp of leagueCompsNow) {
+        const rows = standingsByDivision.get(comp.division) ?? [];
+        if (rows.length === 0) continue;
+        tables.push({
+          division: comp.division,
+          standings: rows.map((row, idx) => ({ clubId: row.clubId, position: idx + 1, points: row.points })),
+        });
+        const divisionChampion = compChampion(comp);
+        if (!divisionChampion) continue;
+        divisionResults.push({
+          division: comp.division,
+          championClubId: divisionChampion,
+          runnerUpClubId: compRunnerUp(comp),
+        });
+        if (!compFinished(comp)) continue;
+        const count = Math.min(spots, rows.length);
+        if (comp.division > 1) promotedClubIds.push(...rows.slice(0, count).map((r) => r.clubId));
+        if (comp.division < maxDivision) {
+          relegatedClubIds.push(...rows.slice(rows.length - count).map((r) => r.clubId));
+        }
+      }
+      const cupNow = getCupCompetition(world);
+      const cupFinal = cupNow?.cup.rounds[cupNow.cup.rounds.length - 1]?.fixtures[0];
+      const cupRunnerUpClubId =
+        cupNow?.cup.winnerClubId && cupFinal?.result
+          ? cupFinal.homeClubId === cupNow.cup.winnerClubId
+            ? cupFinal.awayClubId
+            : cupFinal.homeClubId
+          : undefined;
+      const boardCupTargetRound = save.boardCupTargetRound ?? (managedClub ? getBoardCupTarget(managedClub) : undefined);
+      const boardCupTargetMet =
+        cupNow && boardCupTargetRound !== undefined
+          ? cupTargetMet(cupNow, managedId, boardCupTargetRound)
+          : undefined;
+      // Sponsor bonus when the club met its board cup target.
+      const sponsorBonus = boardCupTargetMet === true ? TUNING.economy.sponsorCupBonus : 0;
+      if (sponsorBonus > 0) {
+        world.clubs = world.clubs.map((c) =>
+          c.id === managedId
+            ? { ...c, budget: roundMoney((c.budget ?? defaultBudgetForTier(c.tier)) + sponsorBonus) }
+            : c,
+        );
+      }
+      // Board confidence: rises when targets are met, falls when they are missed.
+      const confidenceAfter = nextBoardConfidence(save.boardConfidence ?? TUNING.economy.confidenceStart, {
+        leagueTargetMet: targetMet,
+        cupTargetMet: boardCupTargetMet,
+      });
+      confidenceAfterSeason = confidenceAfter;
+      sackedAfterSeason = isSackedByBoard(confidenceAfter);
+      // Super Cup winner of the season that just ended (it was played before round 1).
+      const superCupNow = getSuperCupCompetition(world);
+      const superCupWinnerClubId =
+        superCupNow?.fixture.played && superCupNow.fixture.result
+          ? superCupNow.fixture.result.homeGoals > superCupNow.fixture.result.awayGoals
+            ? superCupNow.fixture.homeClubId
+            : superCupNow.fixture.awayClubId
+          : undefined;
+      // Season top scorers with names, for the all-time records.
+      const scorerLookup = new Map<string, { name: string; clubName: string }>();
+      for (const c of world.clubs) {
+        for (const p of c.roster) {
+          scorerLookup.set(p.id, { name: `${p.firstName} ${p.lastName}`, clubName: c.name });
+        }
+      }
+      const topScorers = Object.values(nextPlayerStats)
+        .filter((st) => st.goals > 0 && scorerLookup.has(st.playerId))
+        .sort((a, b) => b.goals - a.goals || b.assists - a.assists)
+        .slice(0, 10)
+        .map((st) => ({
+          playerId: st.playerId,
+          playerName: scorerLookup.get(st.playerId)!.name,
+          clubName: scorerLookup.get(st.playerId)!.clubName,
+          goals: st.goals,
+        }));
+
+      history.push({
+        seasonNumber: world.seasonNumber,
+        championClubId: champion,
+        runnerUpClubId: runnerUp,
+        awards: computeSeasonAwards(world, nextPlayerStats),
+        standings: standings.map((row, idx) => ({
+          clubId: row.clubId,
+          position: idx + 1,
+          points: row.points,
+        })),
+        boardTargetPosition: targetPosition,
+        boardTargetMet: targetMet,
+        managedPosition,
+        managedPrize:
+          managedPosition !== undefined ? leaguePrizeForPosition(managedIndex, managedDivision) : undefined,
+        managedBoardBonus: boardBonus,
+        cupWinnerClubId: cupNow?.cup.winnerClubId,
+        cupRunnerUpClubId,
+        superCupWinnerClubId,
+        topScorers,
+        boardConfidence: confidenceAfter,
+        managedSponsorBonus: sponsorBonus > 0 ? sponsorBonus : undefined,
+        divisionResults,
+        tables,
+        promotedClubIds,
+        relegatedClubIds,
+        boardCupTargetRound,
+        boardCupTargetMet,
+        managedDivision,
+        managedPromoted,
+        managedRelegated,
+      });
+      // Prize money by final league position for every division.
+      for (const comp of leagueCompsNow) {
+        applySeasonPrizeMoney(world, standingsByDivision.get(comp.division)!, comp.division);
+      }
+    }
+    // When the promotion play-off is decided later, update the saved season entry.
+    patchHistoryWithPlayoff(history, world, world.seasonNumber, managedId);
+
+    // Summary of this round for the Dashboard: results, injuries, training and wages.
+    const finalManagedClub = world.clubs.find((c) => c.id === managedId);
+    const reviewTarget =
+      save.boardTargetPosition ??
+      (managedClub ? getBoardTarget(managedClub, save.difficulty ?? 'normal', divisionSize(world, managedDivision)) : 1);
+    // Review results: the managed division's round plus cup matches (not other divisions).
+    const managedLeagueIds = new Set(schedule.fixtures.map((f) => f.id));
+    if (schedule.playoffs) {
+      managedLeagueIds.add(schedule.playoffs.semi1.id);
+      managedLeagueIds.add(schedule.playoffs.semi2.id);
+      if (schedule.playoffs.final) managedLeagueIds.add(schedule.playoffs.final.id);
+    }
+    const cupRoundForReview =
+      recordedFixture?.stage === 'cup'
+        ? getCupCompetition(world)?.cup.rounds.find((r) => r.fixtures.some((f) => f.id === recordedFixture!.id))
+            ?.name
+        : undefined;
+    const cupFinalPrize = cupPrizePaid
+      ? cupPrizePaid.winnerClubId === managedId
+        ? cupPrizePaid.winnerPrize
+        : cupPrizePaid.runnerUpClubId === managedId
+          ? cupPrizePaid.runnerUpPrize
+          : 0
+      : 0;
+    const cupRoundPrizeWon = cupRoundPayments
+      .filter((p) => p.clubId === managedId)
+      .reduce((sum, p) => sum + p.amount, 0);
+    const managedCupPrize = cupFinalPrize + cupRoundPrizeWon;
+    const roundReview: RoundReview = {
+      seasonNumber: world.seasonNumber,
+      round: targetRound,
+      isPlayoff:
+        recordedFixture?.stage === 'playoff_semi' ||
+        recordedFixture?.stage === 'playoff_final' ||
+        recordedFixture?.stage === 'promotion_playoff',
+      isSuperCup: recordedFixture?.stage === 'supercup',
+      cupRound: cupRoundForReview,
+      cupPrizeWon: managedCupPrize > 0 ? managedCupPrize : undefined,
+      attendance: managedAttendance > 0 ? managedAttendance : undefined,
+      gateIncome: managedGateIncome > 0 ? managedGateIncome : undefined,
+      sponsorIncome: managedSponsorIncome,
+      results: reviewedFixtures
+        .filter((f) => f.stage === 'cup' || f.stage === 'supercup' || f.stage === 'promotion_playoff' || managedLeagueIds.has(f.id))
+        .map((f) => ({
+          homeClubId: f.homeClubId,
+          awayClubId: f.awayClubId,
+          homeGoals: f.result!.homeGoals,
+          awayGoals: f.result!.awayGoals,
+        })),
+      injuries: conditionReport.injuries.filter((i) => i.clubId === managedId),
+      trainingGains: conditionReport.trainingGains.filter((g) => g.clubId === managedId),
+      wagesPaid: managedWagesPaid,
+      budgetAfter: finalManagedClub?.budget ?? 0,
+      boardTargetPosition: reviewTarget,
+    };
+
+    const updatedSave: SaveGameData = {
+      ...save,
+      world,
+      currentRound: Math.min(schedule.totalRegularRounds + 2, targetRound + 1),
+      seasonPlayerStats: nextPlayerStats,
+      matchSummaries: nextSummaries,
+      seasonHistory: history,
+      onboarding: save.onboarding ? { ...save.onboarding, firstMatchPlayed: true } : save.onboarding,
+      roundReview,
+      boardConfidence: confidenceAfterSeason ?? save.boardConfidence ?? TUNING.economy.confidenceStart,
+      sacked: sackedAfterSeason ?? save.sacked ?? false,
+      version: SAVE_VERSION,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const saveSlots = await listSaveSlots();
+    const cupWinnerName = cupPrizePaid
+      ? world.clubs.find((c) => c.id === cupPrizePaid.winnerClubId)?.name
+      : undefined;
+    set({
+      activeSave: updatedSave,
+      saveSlots,
+      statusMessage: cupPrizePaid
+        ? `Result saved: ${result.homeGoals}–${result.awayGoals}. ${cupComp?.name ?? 'Cup'} winner: ${cupWinnerName ?? 'Unknown'} (+€${cupPrizePaid.winnerPrize}k).`
+        : `Result saved: ${result.homeGoals}–${result.awayGoals}.`,
+    });
+  },
+
+  simulateRestOfRound: async (excludeFixtureId) => {
+    const save = get().activeSave;
+    if (!save) return;
+    const world = structuredClone(save.world);
+    const managedSchedule = getLeagueForClub(world, save.managedClubId).schedule;
+    const nextUnplayed = managedSchedule.fixtures
+      .filter((f) => !f.played)
+      .sort((a, b) => a.round - b.round)[0];
+    if (!nextUnplayed) return;
+
+    const round = nextUnplayed.round;
+    const clubMap = new Map(world.clubs.map((c) => [c.id, c]));
+    let nextPlayerStats = save.seasonPlayerStats;
+    const nextSummaries = { ...save.matchSummaries };
+
+    for (const f of managedSchedule.fixtures) {
+      if (f.round !== round || f.played || f.id === excludeFixtureId) continue;
+      const fHome = clubMap.get(f.homeClubId)!;
+      const fAway = clubMap.get(f.awayClubId)!;
+      if (fHome.id !== save.managedClubId) ensureClubAvailable(fHome);
+      if (fAway.id !== save.managedClubId) ensureClubAvailable(fAway);
+      const res = simulateMatch(fHome, fAway, {
+        seed: buildNextFixtureSeed(world.seed, f),
+      });
+      f.played = true;
+      f.result = {
+        homeGoals: res.homeGoals,
+        awayGoals: res.awayGoals,
+        wentToOvertime: res.wentToOvertime,
+        seed: res.seed,
+      };
+      nextPlayerStats = accumulatePlayerStats(nextPlayerStats, world, res);
+      nextSummaries[f.id] = buildSummary(f, res);
+    }
+
+    const updatedSave: SaveGameData = {
+      ...save,
+      world,
+      seasonPlayerStats: nextPlayerStats,
+      matchSummaries: nextSummaries,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({ activeSave: updatedSave });
+  },
+
+  advanceNextRoundAiOnly: async () => {
+    const save = get().activeSave;
+    if (!save) return;
+    const nextFix = get().getNextFixtureForManagedClub();
+    if (!nextFix) return;
+    const world = structuredClone(save.world);
+    const home = world.clubs.find((c) => c.id === nextFix.homeClubId)!;
+    const away = world.clubs.find((c) => c.id === nextFix.awayClubId)!;
+    if (home.id !== save.managedClubId) ensureClubAvailable(home);
+    if (away.id !== save.managedClubId) ensureClubAvailable(away);
+    const res = simulateMatch(home, away, {
+      seed: buildNextFixtureSeed(save.world.seed, nextFix),
+      allowDraw: nextFix.stage === 'regular',
+    });
+    await get().recordCompletedMatch(nextFix.id, res);
+  },
+
+  getManagedClub: () => {
+    const save = get().activeSave;
+    if (!save) return null;
+    return save.world.clubs.find((c) => c.id === save.managedClubId) ?? null;
+  },
+
+  getBoardTargetPosition: () => {
+    const save = get().activeSave;
+    if (!save) return 1;
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return 1;
+    return save.boardTargetPosition ?? getBoardTarget(club, save.difficulty ?? 'normal', divisionSize(save.world, club.division));
+  },
+
+  getStandings: (division) => {
+    const save = get().activeSave;
+    if (!save) return [];
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    const targetDivision = division ?? club?.division ?? 1;
+    const comp =
+      getDivisionCompetition(save.world, targetDivision) ?? getLeagueForClub(save.world, save.managedClubId);
+    const ids = save.world.clubs.filter((c) => c.division === targetDivision).map((c) => c.id);
+    return computeStandings(ids, comp.schedule.fixtures);
+  },
+}));

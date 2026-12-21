@@ -1,0 +1,955 @@
+import { clamp, SeededRng } from '../rng';
+import { getOverallRating, validateTeamTactics } from '../match/tactics';
+import { buildDefaultTactics } from './aiManager';
+import { generateDoubleRoundRobin, leagueFixturePrefix } from './scheduler';
+import { getDifficulty, TUNING } from '../tuning';
+import { getLeagueCompetitions } from './competitions';
+import { computeStandings } from './standings';
+import { cupTargetLabel, generateCup } from './cup';
+import { createSuperCup } from './superCup';
+import { generatePlayer } from '../generator/worldGen';
+import type {
+  Club,
+  Competition,
+  DifficultyId,
+  Gender,
+  LeagueCompetition,
+  LeagueWorld,
+  MatchResult,
+  Player,
+  PlayerAttributes,
+  PlayerRole,
+  PromotionPlayoffCompetition,
+  SeasonAward,
+  StandingRow,
+  TransferListing,
+  TrainingFocus,
+} from '../types';
+
+export interface TrainingOption {
+  id: TrainingFocus;
+  label: string;
+  description: string;
+}
+
+export const TRAINING_OPTIONS: readonly TrainingOption[] = [
+  { id: 'balanced', label: 'Balanced', description: 'Small growth across all skills.' },
+  { id: 'attack', label: 'Attack', description: 'Improves shooting, composure, cutting and passing.' },
+  { id: 'defense', label: 'Defense', description: 'Improves marking, stealing, rebounding and teamwork.' },
+  { id: 'fitness', label: 'Fitness', description: 'Improves stamina and pace. Faster recovery and lower injury risk.' },
+  { id: 'youth', label: 'Youth', description: 'Doubles growth for players aged 23 or younger.' },
+];
+
+const ATTACK_KEYS: Array<keyof PlayerAttributes> = ['shooting', 'composure', 'cutting', 'passing'];
+const DEFENSE_KEYS: Array<keyof PlayerAttributes> = ['marking', 'stealing', 'rebounding', 'teamwork'];
+const FITNESS_KEYS: Array<keyof PlayerAttributes> = ['stamina', 'pace'];
+const ALL_KEYS: Array<keyof PlayerAttributes> = [
+  'shooting',
+  'composure',
+  'cutting',
+  'passing',
+  'marking',
+  'stealing',
+  'rebounding',
+  'stamina',
+  'pace',
+  'teamwork',
+];
+
+function focusKeys(focus: TrainingFocus): Array<keyof PlayerAttributes> {
+  switch (focus) {
+    case 'attack':
+      return ATTACK_KEYS;
+    case 'defense':
+      return DEFENSE_KEYS;
+    case 'fitness':
+      return FITNESS_KEYS;
+    default:
+      return ALL_KEYS;
+  }
+}
+
+function focusGrowthMultiplier(focus: TrainingFocus, age: number): number {
+  const g = TUNING.growth;
+  if (focus === 'youth') return age <= g.youthFocusMaxAge ? g.youthFocusMultiplier : 0.8;
+  if (focus === 'balanced') return g.balancedFocusMultiplier;
+  return 1;
+}
+
+/** Starting budget (in thousands of euros) for clubs of a given strength tier (Normal difficulty). */
+export function defaultBudgetForTier(tier: number): number {
+  return TUNING.economy.budgetBase + tier * TUNING.economy.budgetPerTier;
+}
+
+/** Starting budget for a club tier, adjusted by the career difficulty. */
+export function startingBudgetForTier(tier: number, difficulty: DifficultyId = 'normal'): number {
+  const option = getDifficulty(difficulty);
+  return Math.round(defaultBudgetForTier(tier) * option.budgetMultiplier);
+}
+
+/** Market value of a player in thousands of euros. */
+export function playerValue(player: Player): number {
+  const ovr = getOverallRating(player);
+  const agePenalty = Math.max(0, player.age - 29) * 2.4;
+  const youthBonus = player.age <= 21 ? Math.max(0, player.potential - ovr) * 1.1 : 0;
+  const value =
+    Math.pow(Math.max(1, ovr - 45), 2) * 0.11 + (player.potential - 48) * 0.7 - agePenalty + youthBonus;
+  return Math.max(4, Math.round(value));
+}
+
+/** Rounds a money value to one decimal place (thousands of euros). */
+export function roundMoney(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/**
+ * Makes sure a club can play its next match. When injuries leave fewer than 4
+ * healthy players of one gender, the least-injured player makes an early return.
+ * AI clubs do not sign players, so this keeps their fixtures playable.
+ */
+export function ensureClubAvailable(club: Club): void {
+  for (const gender of ['M', 'F'] as const) {
+    while (club.roster.filter((p) => p.gender === gender && p.injuryMatches === 0).length < 4) {
+      const next = club.roster
+        .filter((p) => p.gender === gender && p.injuryMatches > 0)
+        .sort((a, b) => a.injuryMatches - b.injuryMatches)[0];
+      if (!next) break;
+      next.injuryMatches = 0;
+    }
+  }
+  if (!validateTeamTactics(club.roster, club.defaultTactics).valid) {
+    const healthy = (gender: Gender) =>
+      club.roster.filter((p) => p.gender === gender && p.injuryMatches === 0).length;
+    if (healthy('M') >= 4 && healthy('F') >= 4) {
+      club.defaultTactics = buildDefaultTactics(club.roster);
+    }
+  }
+}
+
+/** Rounds one player wage to the nearest €10 (0.01 thousand euros). */
+function roundWage(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Wage of one player in thousands of euros per round. Lower divisions pay a
+ * smaller share (TUNING.economy.wageDivisionFactor), and the minimum wage
+ * scales the same way, so their wage bills fit their smaller gate and sponsor
+ * income. One player's wage is rounded to €10; the club bill is rounded to €100.
+ */
+export function playerWage(player: Player, division = 1): number {
+  const e = TUNING.economy;
+  const ovr = getOverallRating(player);
+  const factor = e.wageDivisionFactor[division] ?? 1;
+  return roundWage(Math.max(e.wageMin * factor, (ovr - e.wageOffset) * e.wageRate * factor));
+}
+
+/** Total wage bill of a club in thousands of euros per round. */
+export function clubWageBill(club: Club): number {
+  return roundMoney(club.roster.reduce((sum, p) => sum + playerWage(p, club.division), 0));
+}
+
+/** League finish the board expects from a club this season, based on tier and difficulty. */
+export function getBoardTarget(
+  club: Pick<Club, 'tier'>,
+  difficulty: DifficultyId = 'normal',
+  clubCount = 10,
+): number {
+  const base = TUNING.board.expectedPositionByTier[club.tier] ?? 6;
+  const shift = getDifficulty(difficulty).targetShift;
+  return clamp(base + shift, 1, clubCount);
+}
+
+/** Short text for a board target, e.g. "Win the league" or "Finish in the top 4". */
+export function boardTargetLabel(position: number): string {
+  return position <= 1 ? 'Win the league' : `Finish in the top ${position}`;
+}
+
+/** True when a final league position (1 = champion) meets the board target. */
+export function isBoardTargetMet(position: number, targetPosition: number): boolean {
+  return position <= targetPosition;
+}
+
+/** Maximum number of players of one gender in a squad (also the store limit). */
+export const MAX_SQUAD_PER_GENDER = 10;
+
+/** Facility level of a club (1 when the field is missing). */
+export function facilityLevel(club: Pick<Club, 'facilityLevel'>): number {
+  return club.facilityLevel ?? 1;
+}
+
+/** Cost of the next facility upgrade, or null when the facility is at max level. */
+export function facilityUpgradeCost(club: Pick<Club, 'facilityLevel'>): number | null {
+  const level = facilityLevel(club);
+  if (level >= TUNING.economy.facilityMaxLevel) return null;
+  return TUNING.economy.facilityUpgradeCostBase * level;
+}
+
+/** Home attendance for a club: strength tier, facility level and a cup bonus. */
+export function expectedAttendance(
+  club: Pick<Club, 'tier' | 'facilityLevel'>,
+  options: { cup?: boolean } = {},
+): number {
+  const eco = TUNING.economy;
+  const base = eco.attendanceBaseByTier[club.tier] ?? 900;
+  const facilityMul = 1 + eco.attendanceFacilityBonus * (facilityLevel(club) - 1);
+  const cupMul = options.cup ? 1 + eco.attendanceCupBonus : 1;
+  return Math.round(base * facilityMul * cupMul);
+}
+
+/** Sponsor income per round for a club (thousands of euros). */
+export function sponsorIncome(club: Pick<Club, 'tier' | 'division'>): number {
+  const eco = TUNING.economy;
+  const base = eco.sponsorBaseByDivision[club.division] ?? eco.sponsorBaseByDivision[1] ?? 1;
+  return roundMoney(base + club.tier * eco.sponsorTierBonus);
+}
+
+export interface RoundEconomyResult {
+  /** Wages paid this round by each club (thousands of euros). */
+  wagesByClub: Record<string, number>;
+  /** Total income this round: match income, gate income and sponsor income. */
+  incomeByClub: Record<string, number>;
+  /** Home attendance for each club that played at home (0 when no home match). */
+  attendanceByClub: Record<string, number>;
+  /** Ticket income from home matches (thousands of euros). */
+  gateByClub: Record<string, number>;
+  /** Sponsor income for each club (thousands of euros). */
+  sponsorByClub: Record<string, number>;
+}
+
+/**
+ * Adds match income, gate income and sponsor income, and subtracts one round of
+ * wages for every club. Budgets never go below zero. Set chargeWages to false
+ * for a second set of matches in the same league round (cup and league in one
+ * week): income is added, but wages are charged once per round. Pass
+ * cupHomeClubIds to give cup home matches a bigger crowd.
+ */
+export function applyRoundEconomy(
+  world: LeagueWorld,
+  results: readonly MatchResult[],
+  rng: SeededRng,
+  options: { chargeWages?: boolean; cupHomeClubIds?: readonly string[] } = {},
+): RoundEconomyResult {
+  const eco = TUNING.economy;
+  const chargeWages = options.chargeWages ?? true;
+  const cupHome = new Set(options.cupHomeClubIds ?? []);
+  const clubById = new Map(world.clubs.map((c) => [c.id, c]));
+  // Clubs in lower divisions earn less match income; better facilities add home income.
+  const incomeFactor = (clubId: string) =>
+    (clubById.get(clubId)?.division ?? 1) > 1 ? eco.secondDivisionIncomeFactor : 1;
+  const homeFactor = (clubId: string) =>
+    1 + eco.facilityIncomeBonus * (facilityLevel(clubById.get(clubId) ?? {}) - 1);
+  const income = new Map<string, number>();
+  const gateByClub: Record<string, number> = {};
+  const attendanceByClub: Record<string, number> = {};
+  for (const res of results) {
+    const homeIncome = Math.round(
+      rng.int(eco.homeMatchIncomeMin, eco.homeMatchIncomeMax) *
+        incomeFactor(res.homeClubId) *
+        homeFactor(res.homeClubId),
+    );
+    const awayIncome = Math.round(eco.awayMatchIncome * incomeFactor(res.awayClubId));
+    const homeClub = clubById.get(res.homeClubId);
+    let gate = 0;
+    if (homeClub) {
+      const attendance = expectedAttendance(homeClub, { cup: cupHome.has(homeClub.id) });
+      attendanceByClub[homeClub.id] = (attendanceByClub[homeClub.id] ?? 0) + attendance;
+      gate = roundMoney(attendance * eco.ticketPrice * incomeFactor(homeClub.id));
+      gateByClub[homeClub.id] = roundMoney((gateByClub[homeClub.id] ?? 0) + gate);
+    }
+    income.set(res.homeClubId, (income.get(res.homeClubId) ?? 0) + homeIncome + gate);
+    income.set(res.awayClubId, (income.get(res.awayClubId) ?? 0) + awayIncome);
+  }
+  const wagesByClub: Record<string, number> = {};
+  const incomeByClub: Record<string, number> = {};
+  const sponsorByClub: Record<string, number> = {};
+  for (const club of world.clubs) {
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    const sponsor = sponsorIncome(club);
+    const totalIncome = roundMoney((income.get(club.id) ?? 0) + sponsor);
+    sponsorByClub[club.id] = sponsor;
+    incomeByClub[club.id] = totalIncome;
+    if (!chargeWages) {
+      wagesByClub[club.id] = 0;
+      club.budget = roundMoney(budget + totalIncome);
+      continue;
+    }
+    const bill = clubWageBill(club);
+    wagesByClub[club.id] = bill;
+    club.budget = Math.max(0, roundMoney(budget + totalIncome - bill));
+  }
+  return { wagesByClub, incomeByClub, attendanceByClub, gateByClub, sponsorByClub };
+}
+
+/** Board confidence after a season: rises when targets are met, falls when they are missed. */
+export function nextBoardConfidence(
+  current: number,
+  result: { leagueTargetMet?: boolean; cupTargetMet?: boolean },
+): number {
+  const eco = TUNING.economy;
+  let next = current;
+  if (result.leagueTargetMet === true) next += eco.confidenceLeagueMet;
+  else if (result.leagueTargetMet === false) next += eco.confidenceLeagueMissed;
+  if (result.cupTargetMet === true) next += eco.confidenceCupMet;
+  else if (result.cupTargetMet === false) next += eco.confidenceCupMissed;
+  return clamp(next, 0, 100);
+}
+
+/** True when the board confidence is low enough for a warning. */
+export function isBoardWarning(confidence: number): boolean {
+  return confidence <= TUNING.economy.confidenceWarning;
+}
+
+/** True when the board confidence is zero: the manager is sacked. */
+export function isSackedByBoard(confidence: number): boolean {
+  return confidence <= 0;
+}
+
+/**
+ * League prize money for one final position (0 = champion position).
+ * Lower divisions get a scaled prize (TUNING.economy.secondDivisionPrizeFactor).
+ */
+export function leaguePrizeForPosition(positionIndex: number, division = 1): number {
+  const eco = TUNING.economy;
+  const base = eco.prizeByPosition[positionIndex] ?? eco.defaultPrize;
+  return division <= 1 ? base : roundMoney(base * eco.secondDivisionPrizeFactor);
+}
+
+/**
+ * Pays end-of-season prize money to every club by final league position in one
+ * division. Returns the prize amount for each club (thousands of euros).
+ */
+export function applySeasonPrizeMoney(
+  world: LeagueWorld,
+  standings: readonly StandingRow[],
+  division = 1,
+): Record<string, number> {
+  const prizeByClub: Record<string, number> = {};
+  standings.forEach((row, idx) => {
+    prizeByClub[row.clubId] = leaguePrizeForPosition(idx, division);
+  });
+  // Only clubs of this division get a prize. Clubs in other divisions stay unchanged.
+  world.clubs = world.clubs.map((c) =>
+    prizeByClub[c.id] === undefined
+      ? c
+      : { ...c, budget: roundMoney((c.budget ?? defaultBudgetForTier(c.tier)) + prizeByClub[c.id]!) },
+  );
+  return prizeByClub;
+}
+
+/**
+ * Pays the board bonus (or applies the cut) for the league target result.
+ * Returns the money change (thousands of euros). Budgets never go below zero.
+ */
+export function applyBoardBonus(world: LeagueWorld, clubId: string, met: boolean): number {
+  const eco = TUNING.economy;
+  const amount = met ? eco.boardBonusMet : eco.boardBonusMissed;
+  world.clubs = world.clubs.map((club) => {
+    if (club.id !== clubId) return club;
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    return { ...club, budget: roundMoney(Math.max(0, budget + amount)) };
+  });
+  return amount;
+}
+
+/** Cup round the board expects a club of this strength tier to reach. */
+export function getBoardCupTarget(club: Pick<Club, 'tier'>): number {
+  return TUNING.board.cupTargetRoundByTier[club.tier] ?? 2;
+}
+
+/** Board cup target text for a club tier, for a cup with the given number of clubs. */
+export function boardCupTargetLabel(tier: number, clubCount = 20): string {
+  const rounds = Math.max(1, Math.ceil(Math.log2(Math.max(2, clubCount))));
+  return cupTargetLabel(getBoardCupTarget({ tier }), rounds, 2 ** rounds !== clubCount);
+}
+
+/**
+ * Sets every club's strength tier from its squad strength inside its own
+ * division: the strongest clubs get tier 5, the weakest get tier 1.
+ */
+export function assignDivisionTiers(clubs: Club[]): void {
+  const byDivision = new Map<number, Club[]>();
+  for (const club of clubs) {
+    const list = byDivision.get(club.division) ?? [];
+    list.push(club);
+    byDivision.set(club.division, list);
+  }
+  const strength = (club: Club) => {
+    const top = club.roster.map(getOverallRating).sort((a, b) => b - a).slice(0, 8);
+    return top.reduce((sum, rating) => sum + rating, 0) / Math.max(1, top.length);
+  };
+  for (const list of byDivision.values()) {
+    [...list]
+      .sort((a, b) => strength(b) - strength(a))
+      .forEach((club, rank) => {
+        club.tier = clamp(5 - Math.floor((rank * 5) / list.length), 1, 5);
+      });
+  }
+}
+
+/** Adds a fit copy of a player to a club roster. */
+export function addPlayerToClub(club: Club, player: Player): void {
+  club.roster.push({ ...structuredClone(player), fitness: 100, injuryMatches: 0 });
+}
+
+function hasGenderRoom(club: Club, gender: Gender): boolean {
+  return club.roster.filter((p) => p.gender === gender).length < MAX_SQUAD_PER_GENDER;
+}
+
+/** Overall rating of the weakest player of one gender in a club (0 when there is none). */
+function weakestOfGender(club: Club, gender: Gender): number {
+  const ratings = club.roster.filter((p) => p.gender === gender).map(getOverallRating);
+  return ratings.length === 0 ? 0 : Math.min(...ratings);
+}
+
+/**
+ * Finds an AI club that can buy a player for the given fee. It prefers the club
+ * with the weakest group of that gender, so the transfer helps the buyer.
+ */
+export function findAiBuyer(
+  world: LeagueWorld,
+  player: Player,
+  fee: number,
+  excludeClubId?: string,
+): Club | undefined {
+  return world.clubs
+    .filter(
+      (club) =>
+        club.id !== excludeClubId &&
+        (club.budget ?? defaultBudgetForTier(club.tier)) >= fee &&
+        hasGenderRoom(club, player.gender),
+    )
+    .sort(
+      (a, b) =>
+        weakestOfGender(a, player.gender) - weakestOfGender(b, player.gender) ||
+        (a.id < b.id ? -1 : 1),
+    )[0];
+}
+
+/**
+ * AI clubs sign free agents when they can afford the player and need the
+ * position. About half of the listings get a chance, so some stay open for
+ * the manager. Returns the listings that are still on the market.
+ */
+export function runAiFreeAgentSignings(
+  world: LeagueWorld,
+  listings: readonly TransferListing[],
+  rng: SeededRng,
+): TransferListing[] {
+  const open = new Set<TransferListing>(listings);
+  for (const listing of rng.shuffle([...listings])) {
+    if (!rng.chance(0.5)) continue;
+    const { player, price } = listing;
+    const buyer = world.clubs
+      .filter((club) => {
+        if ((club.budget ?? defaultBudgetForTier(club.tier)) < price) return false;
+        if (!hasGenderRoom(club, player.gender)) return false;
+        const count = club.roster.filter((p) => p.gender === player.gender).length;
+        return count < 8 || getOverallRating(player) > weakestOfGender(club, player.gender);
+      })
+      .sort(
+        (a, b) =>
+          weakestOfGender(a, player.gender) - weakestOfGender(b, player.gender) ||
+          (a.id < b.id ? -1 : 1),
+      )[0];
+    if (!buyer) continue;
+    buyer.budget = roundMoney((buyer.budget ?? defaultBudgetForTier(buyer.tier)) - price);
+    addPlayerToClub(buyer, player);
+    open.delete(listing);
+  }
+  return listings.filter((l) => open.has(l));
+}
+
+export interface TrainingGain {
+  playerId: string;
+  clubId: string;
+  attribute: keyof PlayerAttributes;
+  /** Positive = attribute went up, negative = attribute went down. */
+  amount: number;
+}
+
+export interface InjuryReport {
+  playerId: string;
+  clubId: string;
+  matches: number;
+}
+
+export interface ConditionReport {
+  injuries: InjuryReport[];
+  trainingGains: TrainingGain[];
+}
+
+/** Weekly training progress for one club (called after every round). */
+export function applyWeeklyTraining(club: Club, rng: SeededRng, report?: ConditionReport): void {
+  const focus = club.trainingFocus ?? 'balanced';
+  const g = TUNING.growth;
+  for (const p of club.roster) {
+    if (p.injuryMatches > 0) continue;
+    const ageFactor =
+      p.age <= 23
+        ? g.weeklyAgeFactorNarrow
+        : p.age <= 28
+          ? g.weeklyAgeFactorPrime
+          : p.age <= 31
+            ? g.weeklyAgeFactorVeteran
+            : 0;
+    if (ageFactor > 0) {
+      const ovr = getOverallRating(p);
+      if (ovr < p.potential) {
+        const chance = g.weeklyTrainChance * focusGrowthMultiplier(focus, p.age) * ageFactor;
+        if (rng.chance(chance)) {
+          const keys = focusKeys(focus);
+          const key = rng.pick(keys);
+          if (p.attributes[key] < 96) {
+            p.attributes[key] += 1;
+            report?.trainingGains.push({ playerId: p.id, clubId: club.id, attribute: key, amount: 1 });
+          }
+        }
+      }
+    }
+    // Older players slowly lose physical attributes.
+    if (p.age >= g.weeklyDeclineFromAge && rng.chance(g.weeklyDeclineChance)) {
+      const key = rng.pick(['pace', 'stamina'] as const);
+      if (p.attributes[key] > 25) {
+        p.attributes[key] -= 1;
+        report?.trainingGains.push({ playerId: p.id, clubId: club.id, attribute: key, amount: -1 });
+      }
+    }
+  }
+}
+
+/**
+ * Applies post-match condition changes for the whole league:
+ * fitness load and recovery, injuries, form, morale and weekly training.
+ * Pass a report object to collect injuries and training changes.
+ * Set fullRound to false for a second set of matches in the same round (cup
+ * and league in one week): only the players who played get match load, form,
+ * morale and injuries. Recovery, injury countdown and training run once per round.
+ */
+export function applyPostMatchConditions(
+  world: LeagueWorld,
+  resultsInput: MatchResult | MatchResult[],
+  rng: SeededRng,
+  report?: ConditionReport,
+  fullRound = true,
+): void {
+  const results = Array.isArray(resultsInput) ? resultsInput : [resultsInput];
+  const inj = TUNING.injuries;
+  // Map every player who played this round to their match result and team side.
+  const played = new Map<string, { result: MatchResult; side: 'home' | 'away' }>();
+  for (const result of results) {
+    for (const [playerId, ps] of Object.entries(result.playerStats)) {
+      if (ps.secondsPlayed > 0) played.set(playerId, { result, side: ps.team });
+    }
+  }
+
+  for (const club of world.clubs) {
+    const focus = club.trainingFocus ?? 'balanced';
+
+    for (const p of club.roster) {
+      // Recovery between rounds (once per round).
+      if (fullRound) {
+        p.fitness = clamp(p.fitness + (focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery), 0, 100);
+
+        if (p.injuryMatches > 0) {
+          p.injuryMatches = Math.max(0, p.injuryMatches - 1);
+          p.fitness = clamp(p.fitness + 4, 0, 100);
+          p.form = Math.round(clamp(p.form + (p.form < 50 ? 2 : -1), 20, 95));
+          continue;
+        }
+      } else if (p.injuryMatches > 0) {
+        continue;
+      }
+
+      const entry = played.get(p.id);
+      if (entry) {
+        const { result, side } = entry;
+        const ps = result.playerStats[p.id]!;
+        const minutes = ps.secondsPlayed / 60;
+        const load = Math.round(minutes * 0.4 + 2);
+        p.fitness = clamp(p.fitness - load, 25, 100);
+
+        const ratingDelta = Math.round(clamp((ps.matchRating - 6.5) * 5, -8, 8));
+        p.form = Math.round(clamp(p.form + ratingDelta, 20, 95));
+        const didNotLose = side === 'home' ? result.homeGoals >= result.awayGoals : result.awayGoals >= result.homeGoals;
+        p.morale = Math.round(clamp(p.morale + (didNotLose ? 3 : -2) + ratingDelta * 0.4, 15, 98));
+
+        const risk =
+          p.fitness < inj.lowFitnessBelow
+            ? inj.riskLowFitness
+            : p.fitness < inj.midFitnessBelow
+              ? inj.riskMidFitness
+              : inj.riskOkFitness;
+        const injuryRoll = risk * (focus === 'fitness' ? inj.fitnessFocusMultiplier : 1);
+        if (rng.chance(injuryRoll)) {
+          p.injuryMatches = rng.int(inj.minMatches, inj.maxMatches);
+          p.morale = Math.round(clamp(p.morale - 8, 15, 98));
+          report?.injuries.push({ playerId: p.id, clubId: club.id, matches: p.injuryMatches });
+        }
+      } else if (fullRound) {
+        // Bench players and other clubs drift toward neutral form.
+        p.form = Math.round(clamp(p.form + (50 - p.form) * 0.15, 20, 95));
+        p.morale = Math.round(clamp(p.morale + 1, 15, 98));
+      }
+    }
+
+    if (fullRound) applyWeeklyTraining(club, rng, report);
+  }
+}
+
+/** Creates a deterministic transfer market of free agents for the season. */
+export function generateTransferMarket(
+  world: LeagueWorld,
+  rng: SeededRng,
+  count = 12,
+): TransferListing[] {
+  const roles: readonly PlayerRole[] = ['shooter', 'rebounder', 'playmaker', 'allrounder'];
+  const listings: TransferListing[] = [];
+  for (let i = 0; i < count; i++) {
+    const gender: Gender = i % 2 === 0 ? 'M' : 'F';
+    const role = rng.pick(roles);
+    const qualityTier = rng.int(1, 5);
+    const ageRange: [number, number] = i % 3 === 0 ? [19, 22] : [23, 31];
+    const player = generatePlayer(
+      rng,
+      `fa-s${world.seasonNumber}-${i + 1}`,
+      gender,
+      role,
+      qualityTier,
+      false,
+      ageRange,
+    );
+    player.fitness = 100;
+    player.injuryMatches = 0;
+    listings.push({ player, price: playerValue(player) });
+  }
+  return listings.sort((a, b) => b.price - a.price);
+}
+
+export interface MiniSeasonStats {
+  playerId: string;
+  clubId: string;
+  matches: number;
+  goals: number;
+  assists: number;
+  rebounds: number;
+  steals: number;
+  turnovers: number;
+  ratingSum: number;
+}
+
+/** Computes season awards from the season player totals. */
+export function computeSeasonAwards(
+  world: LeagueWorld,
+  stats: Record<string, MiniSeasonStats>,
+): SeasonAward[] {
+  const lookup = new Map<string, { player: Player; club: Club }>();
+  for (const club of world.clubs) {
+    for (const p of club.roster) lookup.set(p.id, { player: p, club });
+  }
+  const entries = Object.values(stats).filter((st) => st.matches > 0 && lookup.has(st.playerId));
+  if (entries.length === 0) return [];
+
+  const awards: SeasonAward[] = [];
+  const nameOf = (id: string) => {
+    const e = lookup.get(id)!;
+    return `${e.player.firstName} ${e.player.lastName}`;
+  };
+
+  const byRating = [...entries].sort(
+    (a, b) => b.ratingSum / b.matches - a.ratingSum / a.matches,
+  );
+  const mvp = byRating[0]!;
+  awards.push({
+    key: 'mvp',
+    label: 'Most Valuable Player',
+    playerId: mvp.playerId,
+    clubId: lookup.get(mvp.playerId)!.club.id,
+    playerName: nameOf(mvp.playerId),
+    clubName: lookup.get(mvp.playerId)!.club.name,
+    detail: `${(mvp.ratingSum / mvp.matches).toFixed(2)} average rating · ${mvp.goals} goals`,
+  });
+
+  const topScorer = (gender: Gender) => {
+    const list = entries
+      .filter((st) => lookup.get(st.playerId)!.player.gender === gender)
+      .sort((a, b) => b.goals - a.goals || b.assists - a.assists);
+    return list[0];
+  };
+  const topM = topScorer('M');
+  if (topM) {
+    awards.push({
+      key: 'top_scorer_m',
+      label: 'Top Scorer (Male)',
+      playerId: topM.playerId,
+      clubId: lookup.get(topM.playerId)!.club.id,
+      playerName: nameOf(topM.playerId),
+      clubName: lookup.get(topM.playerId)!.club.name,
+      detail: `${topM.goals} goals · ${nameOf(topM.playerId)}`,
+    });
+  }
+  const topF = topScorer('F');
+  if (topF) {
+    awards.push({
+      key: 'top_scorer_f',
+      label: 'Top Scorer (Female)',
+      playerId: topF.playerId,
+      clubId: lookup.get(topF.playerId)!.club.id,
+      playerName: nameOf(topF.playerId),
+      clubName: lookup.get(topF.playerId)!.club.name,
+      detail: `${topF.goals} goals · ${nameOf(topF.playerId)}`,
+    });
+  }
+
+  const byDefense = [...entries].sort(
+    (a, b) => b.steals + b.rebounds - (a.steals + a.rebounds),
+  );
+  const defender = byDefense[0]!;
+  awards.push({
+    key: 'best_defender',
+    label: 'Best Defender',
+    playerId: defender.playerId,
+    clubId: lookup.get(defender.playerId)!.club.id,
+    playerName: nameOf(defender.playerId),
+    clubName: lookup.get(defender.playerId)!.club.name,
+    detail: `${defender.steals} steals · ${defender.rebounds} rebounds`,
+  });
+
+  const young = entries
+    .filter((st) => lookup.get(st.playerId)!.player.age <= 23)
+    .sort((a, b) => b.ratingSum / b.matches - a.ratingSum / a.matches || b.goals - a.goals);
+  const bestYoung = young[0];
+  if (bestYoung) {
+    const info = lookup.get(bestYoung.playerId)!;
+    awards.push({
+      key: 'best_young',
+      label: 'Best Young Player (U23)',
+      playerId: bestYoung.playerId,
+      clubId: info.club.id,
+      playerName: nameOf(bestYoung.playerId),
+      clubName: info.club.name,
+      detail: `${(bestYoung.ratingSum / bestYoung.matches).toFixed(2)} average rating · ${bestYoung.goals} goals · age ${info.player.age}`,
+    });
+  }
+
+  return awards;
+}
+
+function developForNewSeason(player: Player, focus: TrainingFocus, rng: SeededRng): Player {
+  const next: Player = structuredClone(player);
+  const g = TUNING.growth;
+  next.age += 1;
+  next.injuryMatches = 0;
+  next.fitness = rng.int(90, 100);
+  next.form = rng.int(47, 55);
+  next.morale = rng.int(55, 72);
+
+  if (next.age >= 33) {
+    // Physical decline for older players.
+    for (const key of ['pace', 'stamina', 'shooting'] as const) {
+      if (rng.chance(0.6)) {
+        next.attributes[key] = Math.max(25, next.attributes[key] - rng.int(1, 2));
+      }
+    }
+    return next;
+  }
+
+  const ovr = getOverallRating(next);
+  const ageFactor =
+    next.age <= 23 ? g.seasonAgeFactorYoung : next.age <= 28 ? g.seasonAgeFactorPrime : g.seasonAgeFactorVeteran;
+  if (ovr < next.potential && ageFactor > 0) {
+    const points = Math.max(
+      1,
+      Math.round((next.potential - ovr) * g.seasonDevelopRate * ageFactor * focusGrowthMultiplier(focus, next.age)),
+    );
+    const keys = focusKeys(focus);
+    for (let i = 0; i < points; i++) {
+      const key = rng.pick(keys);
+      if (next.attributes[key] < 97) next.attributes[key] += 1;
+    }
+  }
+  return next;
+}
+
+/**
+ * Builds the next season world: clubs move between divisions by promotion and
+ * relegation (including the promotion play-off result), players age and
+ * develop, veterans retire and are replaced by youth prospects, every club
+ * gets a youth intake from its facility, AI clubs upgrade facilities, every
+ * club gets the season baseline money, and new league and cup schedules are
+ * generated. Pass excludeClubId to keep the managed club's facility as it is.
+ */
+export function advanceWorldToNextSeason(
+  world: LeagueWorld,
+  rng: SeededRng,
+  options: { excludeClubId?: string } = {},
+): LeagueWorld {
+  const nextSeason = world.seasonNumber + 1;
+  const e = TUNING.economy;
+  const g = TUNING.growth;
+
+  // Final division tables decide promotion and relegation before the new season.
+  const leagueComps = getLeagueCompetitions(world);
+  const compByDivision = new Map(leagueComps.map((c) => [c.division, c]));
+  const standingsByDivision = new Map<number, StandingRow[]>();
+  for (const comp of leagueComps) {
+    const ids = world.clubs.filter((c) => c.division === comp.division).map((c) => c.id);
+    standingsByDivision.set(comp.division, computeStandings(ids, comp.schedule.fixtures));
+  }
+  const nextDivision = new Map(world.clubs.map((c) => [c.id, c.division]));
+  const relegated = new Set<string>();
+  const spots = TUNING.competition.promotionSpots;
+  const finished = (comp: LeagueCompetition) => comp.schedule.fixtures.every((f) => f.played);
+  for (const [division, upper] of standingsByDivision) {
+    const lower = standingsByDivision.get(division + 1);
+    const upperComp = compByDivision.get(division)!;
+    const lowerComp = compByDivision.get(division + 1);
+    if (!lower || !lowerComp) continue;
+    // Only swap clubs when both divisions finished their regular season (old saves
+    // that were migrated late may have an unplayed lower division).
+    if (!finished(upperComp) || !finished(lowerComp)) continue;
+    const count = Math.min(spots, upper.length, lower.length);
+    // Bottom clubs of the upper division go down, top clubs of the lower division come up.
+    for (const row of upper.slice(upper.length - count)) {
+      nextDivision.set(row.clubId, division + 1);
+      relegated.add(row.clubId);
+    }
+    for (const row of lower.slice(0, count)) nextDivision.set(row.clubId, division);
+  }
+
+  // Promotion play-off: when the lower-division club wins, it swaps with the
+  // higher-division club. Without a played play-off, the automatic swaps stand.
+  const playoffComp = world.competitions.find(
+    (c): c is PromotionPlayoffCompetition => c.kind === 'promotion_playoff',
+  );
+  const playoffResult = playoffComp?.fixture.played ? playoffComp.fixture.result : undefined;
+  if (playoffComp && playoffResult) {
+    const pf = playoffComp.fixture;
+    const homeClub = world.clubs.find((c) => c.id === pf.homeClubId);
+    const awayClub = world.clubs.find((c) => c.id === pf.awayClubId);
+    if (homeClub && awayClub && nextDivision.has(homeClub.id) && nextDivision.has(awayClub.id)) {
+      const upperComp = compByDivision.get(homeClub.division);
+      const lowerComp = compByDivision.get(awayClub.division);
+      const bothFinished =
+        upperComp && lowerComp && finished(upperComp) && finished(lowerComp);
+      if (bothFinished && playoffResult.awayGoals > playoffResult.homeGoals) {
+        nextDivision.set(awayClub.id, homeClub.division);
+        nextDivision.set(homeClub.id, awayClub.division);
+        relegated.add(homeClub.id);
+      }
+    }
+  }
+
+  const intakeRoles: readonly PlayerRole[] = ['shooter', 'rebounder', 'playmaker', 'allrounder'];
+  const clubs: Club[] = world.clubs.map((club) => {
+    const focus = club.trainingFocus ?? 'balanced';
+    const roster: Player[] = [];
+    club.roster.forEach((p, idx) => {
+      const aged = developForNewSeason(p, focus, rng);
+      if (aged.age >= g.retireAge) {
+        // Veteran retires and a youth prospect takes the squad slot.
+        const youth = generatePlayer(
+          rng,
+          `${club.id}-youth-s${nextSeason}-${idx + 1}`,
+          p.gender,
+          p.preferredRole,
+          Math.max(1, club.tier - 1),
+          false,
+          [18, 19],
+        );
+        roster.push(youth);
+      } else {
+        roster.push(aged);
+      }
+    });
+
+    let budget = roundMoney(
+      (club.budget ?? defaultBudgetForTier(club.tier)) +
+        e.defaultPrize +
+        e.seasonBonus +
+        (relegated.has(club.id) ? e.relegationPayment : 0),
+    );
+    let level = facilityLevel(club);
+    // AI clubs spend spare money on their facility. The managed club upgrades its own.
+    if (club.id !== options.excludeClubId) {
+      const cost = facilityUpgradeCost(club);
+      if (cost !== null && budget - cost >= e.aiFacilityUpgradeBuffer && rng.chance(e.aiFacilityUpgradeChance)) {
+        level += 1;
+        budget = roundMoney(budget - cost);
+      }
+    }
+    const rebuilt: Club = {
+      ...club,
+      division: nextDivision.get(club.id) ?? club.division,
+      roster,
+      facilityLevel: level,
+      budget,
+    };
+    // Youth intake: every club gets young players each season. A better facility
+    // gives a second player and raises their quality.
+    const intakeCount = level >= e.youthIntakeFacilityTwoFromLevel ? 2 : 1;
+    const qualityBoost =
+      level >= e.youthIntakeQualityUpFromLevel
+        ? 1
+        : level < e.youthIntakeQualityDownBelowLevel
+          ? -1
+          : 0;
+    for (let i = 0; i < intakeCount; i++) {
+      const gender: Gender = rng.chance(0.5) ? 'F' : 'M';
+      const role = rng.pick(intakeRoles);
+      const youth = generatePlayer(
+        rng,
+        `${club.id}-intake-s${nextSeason}-${i + 1}`,
+        gender,
+        role,
+        clamp(club.tier + qualityBoost, 1, 5),
+        false,
+        [16, 18],
+      );
+      const sameGender = rebuilt.roster.filter((p) => p.gender === gender);
+      if (sameGender.length < 8) {
+        rebuilt.roster.push(youth);
+      } else {
+        // Squads stay at 8 players per gender: the new youth replaces the weakest player.
+        const weakest = [...sameGender].sort((a, b) => getOverallRating(a) - getOverallRating(b))[0];
+        const idx = weakest ? rebuilt.roster.findIndex((p) => p.id === weakest.id) : -1;
+        if (idx >= 0) rebuilt.roster[idx] = youth;
+      }
+    }
+    rebuilt.defaultTactics = buildDefaultTactics(rebuilt.roster);
+    return rebuilt;
+  });
+  // Strength tier follows the squad strength inside the new division.
+  assignDivisionTiers(clubs);
+
+  // New round-robin schedule for every division, built from the new division members.
+  const competitions: Competition[] = [];
+  let leagueRounds = 18;
+  for (const template of leagueComps) {
+    const ids = clubs.filter((c) => c.division === template.division).map((c) => c.id);
+    if (ids.length < 2) continue;
+    const schedule = generateDoubleRoundRobin(ids, nextSeason, leagueFixturePrefix(template.division));
+    leagueRounds = schedule.totalRegularRounds;
+    competitions.push({ ...template, seasonNumber: nextSeason, schedule });
+  }
+
+  // Every season gets a fresh cup draw and bracket with all clubs.
+  competitions.push(
+    generateCup(clubs, nextSeason, leagueRounds, new SeededRng((world.seed ^ (nextSeason * 32452843)) >>> 0)),
+  );
+
+  // Season opener: last season's top-division champion against the cup winner.
+  const leagueChampionId =
+    leagueComps[0]?.schedule.playoffs?.championClubId ?? standingsByDivision.get(1)?.[0]?.clubId;
+  const oldCup = world.competitions.find((c) => c.kind === 'cup');
+  const cupWinnerId = oldCup?.kind === 'cup' ? oldCup.cup.winnerClubId : undefined;
+  const superCup = createSuperCup(leagueChampionId, cupWinnerId, nextSeason);
+  if (superCup) competitions.push(superCup);
+
+  return {
+    ...world,
+    seasonNumber: nextSeason,
+    clubs,
+    competitions,
+  };
+}

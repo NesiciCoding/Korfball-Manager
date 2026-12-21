@@ -1,0 +1,74 @@
+# Korfball Manager
+
+Korfball Manager is a browser game about managing an indoor korfball club. You take charge of one of 20 clubs in two divisions, the **Lowlands Premier League** and the **Lowlands Eerste Divisie**, and lead the club through league seasons, the National Cup and the Super Cup.
+
+The match engine simulates indoor korfball on an official 40 × 20 m court with IKF-style rules: two halves of 25 minutes, 2 male and 2 female players per vak, 2-goal swaps, a 25-second shot clock, free passes, penalties and substitutions. You can watch a live match in the broadcast view or quick-sim a round.
+
+## Features
+
+- **Two divisions with promotion and relegation.** 10 clubs per division play a double round robin of 18 rounds. The top 4 of the Premier League play semi-finals and a Grand Final. The 8th club of the Premier League plays the 3rd club of the Eerste Divisie in a promotion play-off. The bottom two of the Premier League go down.
+- **National Cup and Super Cup.** All 20 clubs enter the National Cup. The cup winner meets the league champion in the Super Cup that opens the next season.
+- **Tactics.** Pick players for each vak, choose attack and defence styles, set the sliders and pick your free-pass plays. Live matches and quick-sim use the same engine.
+- **Squad and training.** Weekly training focus (balanced, attack, defence, fitness or youth), player form, growth, aging and injuries.
+- **Transfers.** Sign free agents, sell players, and get bids from AI clubs for your players.
+- **Club economy.** Home match and gate income, attendance based on club tier and facility level, sponsor income, prize money, board bonuses, and player wages that scale with the division.
+- **Board and career.** The board sets a league target and a cup target every season. Results change the board confidence. Low confidence gives a warning. Zero confidence means a sacking, after which you can take a job at another club.
+- **Facilities and youth intake.** Upgrade the club facility for more fans, more home income, and more and better young players each season.
+- **News and history.** A league news digest, a round review after each round, season awards, honours and records (roll of honour, club honours, all-time top scorers) and past-season tables.
+- **Saves.** The game saves to IndexedDB, keeps multiple save slots, exports and imports JSON backups, and migrates older saves to the current format (v8).
+- **Themes.** Three visual themes (Warm Indoor Arena, Sleek Tactical Dark Room, Crisp Editorial Daylight), table density options and a gender symbol option.
+
+## Getting started
+
+You need Node.js 20 or newer (tested on Node 22) and npm.
+
+```bash
+npm install
+npm run dev
+```
+
+Open the URL that the terminal shows (by default `http://localhost:5173`). Pick a club, a manager name and a difficulty (easy, normal or hard), then start your career.
+
+## Scripts
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Start the development server. |
+| `npm run build` | Typecheck and build the production app into `dist/`. |
+| `npm run preview` | Serve the production build locally. |
+| `npm run test` | Run all tests once with Vitest. |
+| `npm run test:watch` | Run the tests in watch mode. |
+| `npm run typecheck` | Run the TypeScript compiler without building. |
+
+To run the five-season economy test with more seeds:
+
+```bash
+ECONOMY_SEEDS=1,2,3,4 npm run test -- src/tests/economy.test.ts
+```
+
+## Project structure
+
+```
+src/
+  engine/       Game logic that does not depend on React
+    generator/  Club, name and player generation
+    match/      Spatial match engine, set pieces, tactics and commentary
+    season/     Career flow, competitions, cup, Super Cup, play-offs, economy, news and honours
+  state/        Game store (Zustand) and save persistence and migration
+  ui/           React views, layout, pitch canvas and components
+  tests/        Vitest test files
+```
+
+## Tests
+
+`npm run test` runs 37 tests in 7 files. The suites cover:
+
+- rules and the match engine balance
+- the fixture scheduler and the cup
+- career flows: wages, training, injuries, youth intake, AI facility upgrades, promotion and relegation, the promotion play-off, board confidence and sacking, honours and news
+- season-end store flows: the promotion play-off history patch, a sacking and a new job, and the youth intake news
+- a five-season economy health check for both divisions, with two seeds by default
+
+## Tech stack
+
+React 19, TypeScript, Vite, Zustand and Tailwind CSS, with Vitest for the tests. There is no backend. Saves and settings stay in the browser, in IndexedDB.

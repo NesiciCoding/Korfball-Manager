@@ -1,0 +1,540 @@
+import type {
+  Competition,
+  DifficultyId,
+  InjuryReport,
+  LeagueWorld,
+  MatchEvent,
+  PlayerAttributes,
+  PlayerMatchStats,
+  SeasonHistoryEntry,
+  SeasonSchedule,
+  TeamMatchStats,
+  TrainingGain,
+  TransferListing,
+} from '../engine';
+import {
+  buildDefaultTactics,
+  CLUB_TEMPLATES,
+  TUNING,
+  createClubRoster,
+  defaultBudgetForTier,
+  divisionCompetitionId,
+  generateCup,
+  generateDoubleRoundRobin,
+  generateTransferMarket,
+  getBoardCupTarget,
+  getLeagueCompetitions,
+  leagueFixturePrefix,
+  LEAGUE_DEFAULTS,
+  payCupPrize,
+  SECOND_DIVISION_NAME,
+  SeededRng,
+} from '../engine';
+
+export const SAVE_VERSION = 8;
+
+/** First-week guide progress for a new career. */
+export interface OnboardingState {
+  squadViewed: boolean;
+  tacticsSaved: boolean;
+  firstMatchPlayed: boolean;
+}
+
+/** Short summary of the last completed round, shown on the Dashboard. */
+export interface RoundReview {
+  seasonNumber: number;
+  round: number;
+  /** True when the round contains league playoff fixtures. */
+  isPlayoff: boolean;
+  /** Name of the cup round when the last match was a cup match. */
+  cupRound?: string;
+  /** True when the last match was the Super Cup. */
+  isSuperCup?: boolean;
+  /** Cup prize money won by the managed club in this round (thousands of euros). */
+  cupPrizeWon?: number;
+  results: Array<{ homeClubId: string; awayClubId: string; homeGoals: number; awayGoals: number }>;
+  /** New injuries at the managed club. */
+  injuries: InjuryReport[];
+  /** Attribute changes at the managed club. */
+  trainingGains: TrainingGain[];
+  /** Wages paid by the managed club for this round (thousands of euros). */
+  wagesPaid: number;
+  budgetAfter: number;
+  boardTargetPosition: number;
+  /** Home attendance at the managed club's home match this round (0 when away). */
+  attendance?: number;
+  /** Ticket income from the managed club's home match (thousands of euros). */
+  gateIncome?: number;
+  /** Sponsor income for the managed club this round (thousands of euros). */
+  sponsorIncome?: number;
+}
+
+export type ThemeId = 'arena' | 'tactical' | 'editorial';
+export type DensityMode = 'compact' | 'comfortable';
+
+export interface DashboardWidgets {
+  nextFixture: boolean;
+  standingsMini: boolean;
+  clubForm: boolean;
+  topScorers: boolean;
+  tacticsSnapshot: boolean;
+  recentResults: boolean;
+}
+
+export interface UserSettings {
+  theme: ThemeId;
+  density: DensityMode;
+  showGenderSymbols: boolean;
+  dashboardWidgets: DashboardWidgets;
+}
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  theme: 'arena',
+  density: 'compact',
+  showGenderSymbols: true,
+  dashboardWidgets: {
+    nextFixture: true,
+    standingsMini: true,
+    clubForm: true,
+    topScorers: true,
+    tacticsSnapshot: true,
+    recentResults: true,
+  },
+};
+
+export interface PlayerSeasonTotals {
+  playerId: string;
+  clubId: string;
+  matches: number;
+  goals: number;
+  assists: number;
+  rebounds: number;
+  steals: number;
+  turnovers: number;
+  penaltiesScored: number;
+  penaltiesAttempted: number;
+  ratingSum: number;
+}
+
+export interface SavedMatchSummary {
+  fixtureId: string;
+  round: number;
+  stage?: string;
+  homeClubId: string;
+  awayClubId: string;
+  homeGoals: number;
+  awayGoals: number;
+  wentToOvertime: boolean;
+  vakSwaps: number;
+  playerStats: Record<string, PlayerMatchStats>;
+  /** Key match events used for the post-match report timeline. */
+  events?: MatchEvent[];
+  teamStats?: { home: TeamMatchStats; away: TeamMatchStats };
+}
+
+export interface SaveGameData {
+  id: string;
+  name: string;
+  managerName: string;
+  managedClubId: string;
+  currentRound: number;
+  updatedAt: string;
+  version: number;
+  world: LeagueWorld;
+  seasonPlayerStats: Record<string, PlayerSeasonTotals>;
+  matchSummaries: Record<string, SavedMatchSummary>;
+  /** Completed season history (champion, awards, final table, board target). */
+  seasonHistory?: SeasonHistoryEntry[];
+  /** Current transfer market listings (free agents). */
+  transferMarket?: TransferListing[];
+  /** Career difficulty chosen at the start screen. */
+  difficulty?: DifficultyId;
+  /** League finish the board expects from the managed club this season. */
+  boardTargetPosition?: number;
+  /** Cup round the board expects the managed club to reach this season. */
+  boardCupTargetRound?: number;
+  /** Board confidence of the managed club (0-100). Low confidence can lead to a sacking. */
+  boardConfidence?: number;
+  /** True when the board has sacked the manager at the end of a season. */
+  sacked?: boolean;
+  /** Player attributes at the start of the season, used to show growth. */
+  seasonStartAttributes?: Record<string, PlayerAttributes>;
+  /** Guide steps for a new career. Old saves have all steps done. */
+  onboarding?: OnboardingState;
+  /** Summary of the last completed round. */
+  roundReview?: RoundReview;
+}
+
+export interface SaveSlotMeta {
+  id: string;
+  name: string;
+  managerName: string;
+  managedClubId: string;
+  managedClubName: string;
+  currentRound: number;
+  seasonNumber: number;
+  updatedAt: string;
+}
+
+const DB_NAME = 'korfball-manager-db';
+const DB_VERSION = 1;
+const STORE_SAVES = 'saves';
+const STORE_SETTINGS = 'settings';
+const SETTINGS_KEY = 'user-settings';
+
+function hasIndexedDb(): boolean {
+  return typeof indexedDB !== 'undefined';
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_SAVES)) {
+        db.createObjectStore(STORE_SAVES, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
+        db.createObjectStore(STORE_SETTINGS);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+  });
+}
+
+export async function loadSettingsFromDb(): Promise<UserSettings> {
+  if (!hasIndexedDb()) return { ...DEFAULT_SETTINGS };
+  try {
+    const db = await openDb();
+    return await new Promise<UserSettings>((resolve) => {
+      const tx = db.transaction(STORE_SETTINGS, 'readonly');
+      const req = tx.objectStore(STORE_SETTINGS).get(SETTINGS_KEY);
+      req.onsuccess = () => {
+        const stored = req.result as Partial<UserSettings> | undefined;
+        resolve({
+          ...DEFAULT_SETTINGS,
+          ...stored,
+          dashboardWidgets: {
+            ...DEFAULT_SETTINGS.dashboardWidgets,
+            ...(stored?.dashboardWidgets ?? {}),
+          },
+        });
+      };
+      req.onerror = () => resolve({ ...DEFAULT_SETTINGS });
+    });
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export async function saveSettingsToDb(settings: UserSettings): Promise<void> {
+  if (!hasIndexedDb()) return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+      tx.objectStore(STORE_SETTINGS).put(settings, SETTINGS_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Failed to save settings'));
+    });
+  } catch {
+    // Gracefully ignore storage errors in restricted environments.
+  }
+}
+
+export async function putSaveGame(save: SaveGameData): Promise<void> {
+  if (!hasIndexedDb()) return;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_SAVES, 'readwrite');
+    tx.objectStore(STORE_SAVES).put(save);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to write save game'));
+  });
+}
+
+export async function getSaveGame(id: string): Promise<SaveGameData | null> {
+  if (!hasIndexedDb()) return null;
+  const db = await openDb();
+  return new Promise<SaveGameData | null>((resolve, reject) => {
+    const tx = db.transaction(STORE_SAVES, 'readonly');
+    const req = tx.objectStore(STORE_SAVES).get(id);
+    req.onsuccess = () => {
+      const raw = (req.result as SaveGameData | undefined) ?? null;
+      resolve(raw ? migrateSave(raw) : null);
+    };
+    req.onerror = () => reject(req.error ?? new Error('Failed to read save game'));
+  });
+}
+
+type LegacyWorld = LeagueWorld & { schedule?: SeasonSchedule };
+
+/** Fills in new fields on older saves so they keep loading after updates. */
+export function migrateSave(save: SaveGameData): SaveGameData {
+  const rawWorld = save.world as LegacyWorld;
+  // Save v4 moved the league schedule into a list of competitions.
+  const rawCompetitions: Competition[] = Array.isArray(rawWorld.competitions)
+    ? rawWorld.competitions
+    : rawWorld.schedule
+      ? [
+          {
+            id: 'league',
+            name: rawWorld.name,
+            kind: 'league',
+            division: 1,
+            seasonNumber: rawWorld.seasonNumber,
+            schedule: rawWorld.schedule,
+          },
+        ]
+      : [];
+  // Save v6 added divisions: every league competition knows its division level.
+  // Save v7: only the top division has playoffs, so lower divisions drop theirs.
+  const competitions: Competition[] = rawCompetitions.map((c) => {
+    if (c.kind !== 'league') return c;
+    const division = c.division ?? 1;
+    if (division <= 1) return { ...c, division };
+    const { playoffs: _playoffs, ...schedule } = c.schedule;
+    return { ...c, division, schedule };
+  });
+  const { schedule: _legacySchedule, ...worldWithoutLegacy } = rawWorld;
+
+  const clubs = rawWorld.clubs.map((club) => ({
+    ...club,
+    budget: club.budget ?? defaultBudgetForTier(club.tier),
+    trainingFocus: club.trainingFocus ?? 'balanced',
+    facilityLevel: club.facilityLevel ?? 1,
+    division: club.division ?? 1,
+  }));
+
+  const world: LeagueWorld = {
+    ...worldWithoutLegacy,
+    competitions,
+    clubs,
+  };
+
+  // Save v6 added Division 2. Older saves get 10 new clubs and a Division 2 schedule.
+  if (!world.competitions.some((c) => c.kind === 'league' && c.division === 2)) {
+    let division2Clubs = world.clubs.filter((c) => c.division === 2);
+    if (division2Clubs.length === 0) {
+      // Old saves only had Division 1 clubs: add clubs from the unused templates.
+      const existingNames = new Set(world.clubs.map((c) => c.name));
+      const pool = CLUB_TEMPLATES.filter((t) => !existingNames.has(t.name)).slice(0, LEAGUE_DEFAULTS.CLUB_COUNT);
+      const rng = new SeededRng((world.seed ^ (world.seasonNumber * 2246822519) ^ 0xd1f2) >>> 0);
+      const existingIds = new Set(world.clubs.map((c) => c.id));
+      let nextNumber = world.clubs.length + 1;
+      for (const tpl of pool) {
+        let clubId = `club-${nextNumber++}`;
+        while (existingIds.has(clubId)) clubId = `club-${nextNumber++}`;
+        existingIds.add(clubId);
+        const roster = createClubRoster(rng, clubId, tpl.tier);
+        world.clubs.push({
+          id: clubId,
+          name: tpl.name,
+          identity: { ...tpl.identity },
+          tier: tpl.tier,
+          division: 2,
+          roster,
+          defaultTactics: buildDefaultTactics(roster),
+          budget: defaultBudgetForTier(tpl.tier),
+          trainingFocus: 'balanced',
+        });
+      }
+      division2Clubs = world.clubs.filter((c) => c.division === 2);
+    }
+    if (division2Clubs.length >= 2) {
+      world.competitions.push({
+        id: divisionCompetitionId(2),
+        name: SECOND_DIVISION_NAME,
+        kind: 'league',
+        division: 2,
+        seasonNumber: world.seasonNumber,
+        schedule: generateDoubleRoundRobin(
+          division2Clubs.map((c) => c.id),
+          world.seasonNumber,
+          leagueFixturePrefix(2),
+        ),
+      });
+    }
+  }
+
+  // Saves without a cup, or an old cup that has not started yet, get a fresh draw
+  // with all current clubs. A cup that is already underway is kept as it is.
+  const cupComp = world.competitions.find((c) => c.kind === 'cup');
+  const cupStarted =
+    cupComp?.kind === 'cup' && cupComp.cup.rounds.some((r) => r.fixtures.some((f) => f.played));
+  if (!cupComp || !cupStarted) {
+    const leagueRounds = getLeagueCompetitions(world)[0]?.schedule.totalRegularRounds ?? 18;
+    const freshCup = generateCup(
+      world.clubs,
+      world.seasonNumber,
+      leagueRounds,
+      new SeededRng((world.seed ^ (world.seasonNumber * 32452843) ^ 0xc0ffee) >>> 0),
+    );
+    world.competitions = cupComp
+      ? world.competitions.map((c) => (c.id === cupComp.id ? freshCup : c))
+      : [...world.competitions, freshCup];
+  }
+  // Cup round prizes: old saves did not pay rounds that are already complete,
+  // so mark those rounds as paid to avoid a back payment.
+  for (const comp of world.competitions) {
+    if (comp.kind !== 'cup') continue;
+    const stage = comp.cup;
+    stage.playInRound = stage.playInRound ?? stage.rounds[0]?.name === 'Play-in';
+    stage.paidRounds =
+      stage.paidRounds ??
+      stage.rounds
+        .filter((r) => r.round < stage.totalRounds && r.fixtures.every((f) => f.played))
+        .map((r) => r.round);
+  }
+  // Pay a cup prize that an older save did not pay yet (the cup is already decided).
+  const decidedCup = world.competitions.find((c) => c.kind === 'cup');
+  if (decidedCup) payCupPrize(world, decidedCup);
+
+  const managedClub = world.clubs.find((c) => c.id === save.managedClubId);
+  const migrated: SaveGameData = {
+    ...save,
+    version: SAVE_VERSION,
+    difficulty: save.difficulty ?? 'normal',
+    boardCupTargetRound:
+      save.boardCupTargetRound ?? (managedClub ? getBoardCupTarget(managedClub) : undefined),
+    boardConfidence: save.boardConfidence ?? TUNING.economy.confidenceStart,
+    sacked: save.sacked ?? false,
+    onboarding: save.onboarding ?? { squadViewed: true, tacticsSaved: true, firstMatchPlayed: true },
+    seasonStartAttributes: save.seasonStartAttributes ?? {},
+    seasonHistory: (save.seasonHistory ?? []).map((entry) => ({ ...entry })),
+    transferMarket: save.transferMarket ?? [],
+    seasonPlayerStats: save.seasonPlayerStats ?? {},
+    matchSummaries: save.matchSummaries ?? {},
+    world,
+  };
+  if (!migrated.transferMarket || migrated.transferMarket.length === 0) {
+    migrated.transferMarket = generateTransferMarket(
+      migrated.world,
+      new SeededRng((migrated.world.seed ^ (migrated.world.seasonNumber * 104729)) >>> 0),
+    );
+  }
+  return migrated;
+}
+
+export async function deleteSaveGame(id: string): Promise<void> {
+  if (!hasIndexedDb()) return;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_SAVES, 'readwrite');
+    tx.objectStore(STORE_SAVES).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to delete save game'));
+  });
+}
+
+export async function listSaveSlots(): Promise<SaveSlotMeta[]> {
+  if (!hasIndexedDb()) return [];
+  try {
+    const db = await openDb();
+    return await new Promise<SaveSlotMeta[]>((resolve) => {
+      const tx = db.transaction(STORE_SAVES, 'readonly');
+      const req = tx.objectStore(STORE_SAVES).getAll();
+      req.onsuccess = () => {
+        const list = (req.result as SaveGameData[]) ?? [];
+        const metas = list
+          .map((s) => {
+            const club = s.world.clubs.find((c) => c.id === s.managedClubId);
+            return {
+              id: s.id,
+              name: s.name,
+              managerName: s.managerName,
+              managedClubId: s.managedClubId,
+              managedClubName: club?.name ?? 'Unknown Club',
+              currentRound: s.currentRound,
+              seasonNumber: s.world.seasonNumber,
+              updatedAt: s.updatedAt,
+            };
+          })
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        resolve(metas);
+      };
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function exportSaveToJson(save: SaveGameData): string {
+  return JSON.stringify({ ...save, version: SAVE_VERSION }, null, 2);
+}
+
+export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameData } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(jsonText) as Partial<SaveGameData>;
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, error: 'File does not contain a valid JSON object.' };
+    }
+    if (!parsed.id || !parsed.managerName || !parsed.managedClubId || !parsed.world) {
+      return { ok: false, error: 'Missing required save fields (id, managerName, managedClubId, world).' };
+    }
+    const rawWorld = parsed.world as LegacyWorld;
+    if (!Array.isArray(rawWorld.clubs) || rawWorld.clubs.length < 4) {
+      return { ok: false, error: 'Save world has an invalid club list.' };
+    }
+    // Old saves (v3 and below) have world.schedule; new saves have world.competitions.
+    const hasLegacySchedule = Boolean(rawWorld.schedule && Array.isArray(rawWorld.schedule.fixtures));
+    const hasCompetitions =
+      Array.isArray(rawWorld.competitions) &&
+      rawWorld.competitions.length > 0 &&
+      rawWorld.competitions.some((c) => c && c.kind === 'league' && c.schedule && Array.isArray(c.schedule.fixtures)) &&
+      rawWorld.competitions.every((c) => {
+        if (!c) return false;
+        if (c.kind === 'cup') return Boolean(c.cup && Array.isArray(c.cup.rounds));
+        if (c.kind === 'supercup' || c.kind === 'promotion_playoff') return Boolean(c.fixture);
+        return Boolean(c.schedule && Array.isArray(c.schedule.fixtures));
+      });
+    if (!hasLegacySchedule && !hasCompetitions) {
+      return { ok: false, error: 'Save world is missing schedule fixtures.' };
+    }
+    if (rawWorld.clubs.some((c) => !Array.isArray(c.roster))) {
+      return { ok: false, error: 'Save world has a club with an invalid roster.' };
+    }
+    const normalized: SaveGameData = migrateSave({
+      id: parsed.id,
+      name: parsed.name ?? `${parsed.managerName} Career`,
+      managerName: parsed.managerName,
+      managedClubId: parsed.managedClubId,
+      currentRound: typeof parsed.currentRound === 'number' ? parsed.currentRound : 1,
+      updatedAt: new Date().toISOString(),
+      version: parsed.version ?? 1,
+      world: parsed.world,
+      seasonPlayerStats: parsed.seasonPlayerStats ?? {},
+      matchSummaries: parsed.matchSummaries ?? {},
+      seasonHistory: parsed.seasonHistory ?? [],
+      transferMarket: parsed.transferMarket ?? [],
+      difficulty: parsed.difficulty,
+      boardTargetPosition: parsed.boardTargetPosition,
+      boardCupTargetRound: parsed.boardCupTargetRound,
+      boardConfidence: parsed.boardConfidence,
+      sacked: parsed.sacked,
+      seasonStartAttributes: parsed.seasonStartAttributes,
+      onboarding: parsed.onboarding,
+      roundReview: parsed.roundReview,
+    });
+    return { ok: true, data: normalized };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Invalid JSON file.',
+    };
+  }
+}
+
+export function triggerJsonDownload(filename: string, contents: string): void {
+  const blob = new Blob([contents], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
