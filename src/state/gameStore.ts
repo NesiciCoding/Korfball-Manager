@@ -37,6 +37,8 @@ import {
   evaluateBoardPromises,
   evaluateSponsorDeals,
   PREPARATION_OPTIONS,
+  giveAiPlays,
+  READY_PLAYS,
   roundConditions,
   currentWeather,
   applyMediaAnswer,
@@ -570,9 +572,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       loanDeals: [],
       lastAiTransferKey: undefined,
     };
+    save.world = giveAiPlays(save.world, save.managedClubId);
     const styled = save.world.clubs.find((c) => c.id === save.managedClubId);
     if (styled) {
       styled.coachingStyle = coachingStyle ?? 'balanced';
+      styled.defaultTactics = { ...styled.defaultTactics, playbook: structuredClone([...READY_PLAYS]) };
       practiseTactics(styled, styled.defaultTactics, TUNING.coaching.startFamiliarity - TUNING.familiarity.neutral);
     }
     await putSaveGame(save);
@@ -785,7 +789,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextRoster = [...club.roster, signedPlayer];
     let nextTactics = club.defaultTactics;
     try {
-      nextTactics = buildDefaultTactics(nextRoster);
+      nextTactics = buildDefaultTactics(nextRoster, club.defaultTactics);
     } catch {
       return { ok: false, message: 'Could not build valid tactics for the new squad.' };
     }
@@ -832,7 +836,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const fee = playerValue(player);
     let nextTactics = club.defaultTactics;
     try {
-      nextTactics = buildDefaultTactics(nextRoster);
+      nextTactics = buildDefaultTactics(nextRoster, club.defaultTactics);
     } catch {
       return { ok: false, message: 'Could not build valid tactics for the new squad.' };
     }
@@ -1071,7 +1075,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextRoster = [...club.roster, signedPlayer];
     let nextTactics = club.defaultTactics;
     try {
-      nextTactics = buildDefaultTactics(nextRoster);
+      nextTactics = buildDefaultTactics(nextRoster, club.defaultTactics);
     } catch {
       return { ok: false, message: 'Could not build valid tactics for the new squad.' };
     }
@@ -1388,7 +1392,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextRoster = [...club.roster, loanedPlayer];
     let nextTactics = club.defaultTactics;
     try {
-      nextTactics = buildDefaultTactics(nextRoster);
+      nextTactics = buildDefaultTactics(nextRoster, club.defaultTactics);
     } catch {
       return { ok: false, message: 'Could not build valid tactics for the new squad.' };
     }
@@ -1399,7 +1403,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     nextClub.defaultTactics = nextTactics;
     nextOwner.roster = nextOwner.roster.filter((p) => p.id !== playerId);
     try {
-      nextOwner.defaultTactics = buildDefaultTactics(nextOwner.roster);
+      nextOwner.defaultTactics = buildDefaultTactics(nextOwner.roster, nextOwner.defaultTactics);
     } catch {
       // AI tactics are rebuilt at the next available check.
     }
@@ -1457,7 +1461,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextRoster = club.roster.filter((p) => p.id !== playerId);
     let nextTactics = club.defaultTactics;
     try {
-      nextTactics = buildDefaultTactics(nextRoster);
+      nextTactics = buildDefaultTactics(nextRoster, club.defaultTactics);
     } catch {
       return { ok: false, message: 'Could not build valid tactics for the new squad.' };
     }
@@ -1774,7 +1778,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         c.id === save.managedClubId ? { ...c, sponsorDeals: [] } : c,
       ),
     };
-    const nextManagedClub = nextWorld.clubs.find((c) => c.id === save.managedClubId);
+    const playingWorld = giveAiPlays(nextWorld, save.managedClubId);
+    const nextManagedClub = playingWorld.clubs.find((c) => c.id === save.managedClubId);
     const oldClub = save.world.clubs.find((c) => c.id === save.managedClubId);
     const legacy =
       oldClub && nextManagedClub
@@ -1782,7 +1787,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         : null;
     const updatedSave: SaveGameData = {
       ...save,
-      world: nextWorld,
+      world: playingWorld,
       currentRound: 1,
       seasonPlayerStats: {},
       playerCareers: legacy?.careers ?? save.playerCareers,

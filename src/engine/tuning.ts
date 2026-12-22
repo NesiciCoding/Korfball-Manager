@@ -169,6 +169,24 @@ export const TUNING = {
     legendMatches: 60,
     legendGoals: 120,
   },
+  playbook: {
+    startFamiliarity: 40,
+    matchGain: 2,
+    friendlyGain: 8,
+    drillGain: 4,
+    /** Chance per attack and per point of weight that a play is run. */
+    callChance: 0.15,
+    maxCallChance: 0.7,
+    /** Seconds after which a step moves on even if players are not on their spots. */
+    maxStepSeconds: 4,
+    /** Spread around a spot for a brand new play, in metres. */
+    newPlaySpread: 1.4,
+    /** Opponents get tighter after this many calls of one play in a match. */
+    readAfter: 8,
+    readPerCall: 0.02,
+    readMax: 0.25,
+    aiMinTier: 4,
+  },
   calendar: {
     maxFriendlies: 3,
     friendlyIncome: 2,

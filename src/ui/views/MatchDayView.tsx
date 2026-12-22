@@ -107,12 +107,12 @@ export function MatchDayView() {
     const homeTactics = validateTeamTactics(homeClub.roster, homeClub.defaultTactics).valid
       ? homeClub.defaultTactics
       : healthyM(homeClub) >= 4 && healthyF(homeClub) >= 4
-        ? buildDefaultTactics(homeClub.roster)
+        ? buildDefaultTactics(homeClub.roster, homeClub.defaultTactics)
         : undefined;
     const awayTactics = validateTeamTactics(awayClub.roster, awayClub.defaultTactics).valid
       ? awayClub.defaultTactics
       : healthyM(awayClub) >= 4 && healthyF(awayClub) >= 4
-        ? buildDefaultTactics(awayClub.roster)
+        ? buildDefaultTactics(awayClub.roster, awayClub.defaultTactics)
         : undefined;
     let sim: KorfballMatchSimulator;
     try {
@@ -756,6 +756,45 @@ export function MatchDayView() {
                 </div>
               )}
 
+              {managedSide && (managedTactics?.playbook?.length ?? 0) > 0 && (
+                <div className="mt-2 text-[11px]" role="group" aria-label="Call a play">
+                  <div className="font-semibold">
+                    Call a play
+                    {live.runningPlay?.team === managedSide && ` · running: ${live.runningPlay.name}`}
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {managedTactics!.playbook!.map((play) => {
+                      const called = live.calledPlay[managedSide] === play.id;
+                      const stats = live.playStats[managedSide].find((s) => s.id === play.id);
+                      return (
+                        <button
+                          key={play.id}
+                          type="button"
+                          aria-pressed={called}
+                          onClick={() => {
+                            sim.callPlay(managedSide, called ? null : play.id);
+                            setTick((t) => t + 1);
+                          }}
+                          className="rounded border px-2 py-1 text-left font-bold"
+                          style={{
+                            backgroundColor: called ? 'var(--km-accent)' : 'var(--km-surface)',
+                            color: called ? 'var(--km-accent-ink)' : 'var(--km-text)',
+                            borderColor: 'var(--km-border)',
+                          }}
+                        >
+                          {play.name}
+                          {stats && (
+                            <span className="block text-[10px] font-normal">
+                              {stats.called} called · {stats.freeShots} free · {stats.goals} goals
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {coachTab === 'tactics' ? (
                 <div className="mt-2.5 space-y-2 text-[11px]">
                   {(['vak1', 'vak2'] as VakId[]).map((vak) => (
@@ -1061,6 +1100,14 @@ export function MatchDayView() {
         </div>
 
         {/* Post-match player ratings */}
+        {managedSide && live.playStats[managedSide].length > 0 && (
+          <p className="mt-2 text-[11px]">
+            <strong>Your plays:</strong>{' '}
+            {live.playStats[managedSide]
+              .map((p) => `${p.name}: ${p.called} called, ${p.freeShots} free shots, ${p.goals} goals`)
+              .join(' · ')}
+          </p>
+        )}
         {completedResult && (
           <div className="mt-4 overflow-x-auto">
             <h3 className="mb-1.5 text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>

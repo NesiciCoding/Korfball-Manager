@@ -234,8 +234,8 @@ export function executeTransfer(
   seller.roster = seller.roster.filter((p) => p.id !== playerId);
   buyer.roster = [...buyer.roster, moved];
   try {
-    buyer.defaultTactics = buildDefaultTactics(buyer.roster);
-    seller.defaultTactics = buildDefaultTactics(seller.roster);
+    buyer.defaultTactics = buildDefaultTactics(buyer.roster, buyer.defaultTactics);
+    seller.defaultTactics = buildDefaultTactics(seller.roster, seller.defaultTactics);
   } catch {
     return { ok: false, message: 'Could not build valid tactics after the transfer.' };
   }
@@ -432,8 +432,8 @@ export function resolveLoanReturns(
         penalties.push({ loanId: loan.id, playerName: loan.playerName, amount });
       }
       try {
-        borrower.defaultTactics = buildDefaultTactics(borrower.roster);
-        owner.defaultTactics = buildDefaultTactics(owner.roster);
+        borrower.defaultTactics = buildDefaultTactics(borrower.roster, borrower.defaultTactics);
+        owner.defaultTactics = buildDefaultTactics(owner.roster, owner.defaultTactics);
       } catch {
         // The season rollover rebuilds tactics after roster changes.
       }
