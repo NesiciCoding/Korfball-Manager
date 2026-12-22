@@ -37,6 +37,8 @@ import {
   evaluateBoardPromises,
   evaluateSponsorDeals,
   PREPARATION_OPTIONS,
+  roundConditions,
+  currentWeather,
   applyMediaAnswer,
   closeSeasonLegacy,
   openMediaQuestion,
@@ -946,7 +948,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!valid.valid) return { ok: false, message: 'Fix your line-up on the Tactics screen first.' };
     const seed = (world.seed ^ (world.seasonNumber * 92821) ^ ((calendar.friendlies.length + 1) * 68917)) >>> 0;
     const result = simulateMatch(club, opponent, { seed, allowDraw: true });
-    const injured = applyFriendly(club, result, new SeededRng(seed ^ 0xf81e));
+    const injured = applyFriendly(club, result, new SeededRng(seed ^ 0xf81e), currentWeather(world));
     const message = `Friendly: ${club.name} ${result.homeGoals}–${result.awayGoals} ${opponent.name}.${
       injured.length ? ` Injured: ${injured.join(', ')}.` : ''
     }`;
@@ -2553,6 +2555,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       promiseResults: boardPromiseResults,
       matchIncome: managedMatchIncome,
       upkeep: managedUpkeep,
+      conditions: finalManagedClub ? roundConditions(finalManagedClub, currentWeather(world)) : undefined,
       venueIncome: economy.venueByClub[managedId] || undefined,
       merchIncome: economy.merchByClub[managedId] || undefined,
       staffWages: managedStaffWages,

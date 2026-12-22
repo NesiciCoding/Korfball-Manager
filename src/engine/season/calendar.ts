@@ -1,4 +1,6 @@
 import type { SeededRng } from '../rng';
+import { partTier } from './venue';
+import type { Weather } from '../types';
 import { TUNING } from '../tuning';
 import { practiseTactics } from '../familiarity';
 import type { Club, LeagueWorld, MatchResult } from '../types';
@@ -31,7 +33,19 @@ export function isOffSeason(world: LeagueWorld, clubId: string): boolean {
  * Applies a friendly to the managed club: match fitness (form and morale), a fitness cost,
  * a small injury risk and a little income. Returns the names of injured players.
  */
-export function applyFriendly(club: Club, result: MatchResult, rng: SeededRng): string[] {
+/** Gate of a friendly on the outdoor field: bad weather keeps people away, a field stand draws more. */
+export function friendlyIncome(club: Pick<Club, 'venue'>, weather: Weather): number {
+  const c = TUNING.calendar;
+  const gate = c.friendlyIncome + partTier(club, 'fieldStand') * c.friendlyStandIncome;
+  return Math.round(gate * c.friendlyWeatherGate[weather] * 10) / 10;
+}
+
+export function applyFriendly(
+  club: Club,
+  result: MatchResult,
+  rng: SeededRng,
+  weather: Weather = 'dry',
+): string[] {
   const c = TUNING.calendar;
   const injured: string[] = [];
   practiseTactics(club, club.defaultTactics, TUNING.familiarity.friendlyGain);
@@ -46,7 +60,7 @@ export function applyFriendly(club: Club, result: MatchResult, rng: SeededRng): 
       injured.push(`${p.firstName} ${p.lastName}`);
     }
   }
-  club.budget = Math.round(((club.budget ?? 0) + c.friendlyIncome) * 10) / 10;
+  club.budget = Math.round(((club.budget ?? 0) + friendlyIncome(club, weather)) * 10) / 10;
   return injured;
 }
 

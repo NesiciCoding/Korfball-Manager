@@ -9,6 +9,7 @@ import {
   TUNING,
   winterBreakAfterRound,
   currentWeather,
+  friendlyIncome,
   WEATHER_LABELS,
 } from '../../engine';
 import { isCampOpen, seasonCalendar, useGameStore } from '../../state/gameStore';
@@ -59,7 +60,7 @@ export function CalendarView() {
         <Card label="Preseason friendlies">
           <h2 className="text-sm font-extrabold">Preseason friendlies</h2>
           <p className="text-[11px]" style={muted}>
-            Match form, tactical familiarity and €{TUNING.calendar.friendlyIncome}k, at the cost of some fitness and a small injury risk.
+            Match form, tactical familiarity and a gate of €{friendlyIncome(club, currentWeather(world))}k today, at the cost of some fitness and a small injury risk. Friendlies are on the field: rain and cold keep people away.
           </p>
           {preseason && friendliesLeft > 0 ? (
             <div className="mt-2 flex flex-wrap items-center gap-2">

@@ -364,3 +364,24 @@ export function venueName(club: Pick<Club, 'sponsorDeals' | 'identity'>): string
   const deal = club.sponsorDeals?.find((d) => d.slot === 'naming');
   return deal ? `${deal.sponsorName} Arena` : club.identity.arena;
 }
+
+export interface RoundConditions {
+  weather: Weather;
+  /** Extra fitness recovered thanks to the venue. */
+  recovery: number;
+  /** Training quality and injury risk as a percentage of the base value. */
+  training: number;
+  injuryRisk: number;
+}
+
+/** What the venue and field weather do to the squad in one round. */
+export function roundConditions(club: Club, weather: Weather): RoundConditions {
+  const venue = venueEffects(club);
+  const sky = weatherEffects(club, weather);
+  return {
+    weather,
+    recovery: venue.recovery,
+    training: Math.round(venue.trainingMultiplier * sky.trainingMultiplier * 100),
+    injuryRisk: Math.round(venue.injuryMultiplier * sky.injuryMultiplier * 100),
+  };
+}

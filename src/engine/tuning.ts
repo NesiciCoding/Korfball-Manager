@@ -172,6 +172,8 @@ export const TUNING = {
   calendar: {
     maxFriendlies: 3,
     friendlyIncome: 2,
+    friendlyStandIncome: 0.5,
+    friendlyWeatherGate: { dry: 1, cold: 0.75, rain: 0.5 },
     friendlyFitnessCost: 6,
     friendlyFormGain: 4,
     friendlyInjuryRisk: 0.02,

@@ -7,7 +7,7 @@ Issue #30 asked for a design before building the hall and field upgrades. This r
 | Question | Decision |
 |---|---|
 | Owned or rented? | Both, in steps: municipal rental, own field, club-managed lease, own hall, campus. A rented hall can be upgraded within limits (hall level 3, equipment and court floor). |
-| Outdoor matches on the field? | No. The field is for training. Its weather changes training quality and injury risk. |
+| Outdoor matches on the field? | Only preseason friendlies. Weather changes their gate, training quality and injury risk. |
 | Is capacity a hard cap? | Yes. Comfort raises demand, but the crowd never exceeds the seats. |
 | Visual direction | Isometric 2D first, with a Three.js view behind a 2D/3D toggle. |
 | Is Three.js acceptable? | Yes, loaded only when the 3D view is opened. |
