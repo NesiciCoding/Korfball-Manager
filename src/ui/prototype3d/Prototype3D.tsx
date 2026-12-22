@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { createMatchScene, CameraMode, Metrics, Quality } from './scene';
 import { KORF, sequenceAt } from './sim';
+import { holdsTarget, summarizeFrames, type BenchmarkResult } from './benchmark';
 
 const BUTTON = 'rounded border px-3 py-1.5 text-xs font-bold';
 
@@ -54,14 +55,45 @@ export default function Prototype3D() {
   const [playing, setPlaying] = useState(true);
   const [flat, setFlat] = useState(false);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [bench, setBench] = useState<Quality | null>(null);
+  const [results, setResults] = useState<BenchmarkResult[]>([]);
+  const frames = useRef<number[]>([]);
 
+  // Each quality runs for ten seconds; the first two are warm-up and are not counted.
+  useEffect(() => {
+    if (!bench) return;
+    const warmup = window.setTimeout(() => (frames.current = []), 2000);
+    const done = window.setTimeout(() => {
+      setResults((old) => [...old, summarizeFrames(bench, frames.current)]);
+      setBench(bench === 'high' ? 'low' : null);
+      if (bench === 'high') setQuality('low');
+    }, 10000);
+    const abort = () => document.hidden && setBench(null);
+    document.addEventListener('visibilitychange', abort);
+    return () => {
+      window.clearTimeout(warmup);
+      window.clearTimeout(done);
+      document.removeEventListener('visibilitychange', abort);
+    };
+  }, [bench]);
+
+  const startBenchmark = () => {
+    setResults([]);
+    setFlat(false);
+    setPlaying(true);
+    setCamera('broadcast');
+    setQuality('high');
+    setBench('high');
+  };
+
+  const fullMatch = bench !== null;
   useEffect(() => {
     if (flat) return;
     let cancelled = false;
     void import('./scene')
       .then(({ createMatchScene }) => {
         if (cancelled || !host.current) return;
-        scene.current = createMatchScene(host.current, quality, setMetrics);
+        scene.current = createMatchScene(host.current, quality, setMetrics, fullMatch, (ms) => frames.current.push(ms));
         scene.current.setCamera(camera);
         scene.current.setPlaying(playing);
       })
@@ -73,7 +105,7 @@ export default function Prototype3D() {
     };
     // Camera and play state are applied by the effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quality, flat]);
+  }, [quality, flat, fullMatch]);
   useEffect(() => scene.current?.setCamera(camera), [camera]);
   useEffect(() => void scene.current?.setPlaying(playing), [playing]);
 
@@ -96,12 +128,34 @@ export default function Prototype3D() {
         {button('High quality', quality === 'high', () => setQuality('high'))}
         {button('Low quality', quality === 'low', () => setQuality('low'))}
         {button('2D fallback', flat, () => setFlat(!flat))}
+        {button(bench ? `Measuring ${bench} quality…` : 'Run 20 s benchmark', bench !== null, startBenchmark)}
       </div>
       {flat ? <TopDown playing={playing} /> : <div ref={host} className="h-[60vh] min-h-72 overflow-hidden rounded-lg" role="img" aria-label="3D view of the scripted sequence" />}
       {!flat && metrics && (
         <p className="font-mono text-xs" role="status">
           {metrics.label} · goals {metrics.goals} · {metrics.fps} fps · {metrics.drawCalls} draw calls · {metrics.triangles} triangles
         </p>
+      )}
+      {results.length > 0 && !bench && (
+        <section aria-label="Benchmark result" className="space-y-1">
+          <p className="text-xs font-bold">
+            {holdsTarget(results)
+              ? 'This device holds 30 fps with 16 players on low quality.'
+              : 'This device does not hold 30 fps with 16 players on low quality.'}
+          </p>
+          <textarea
+            readOnly
+            rows={5}
+            aria-label="Result to copy"
+            className="w-full rounded border p-2 font-mono text-xs"
+            style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-surface)' }}
+            value={[
+              ...results.map((r) => `${r.quality}: ${r.average} fps average, ${r.slowest} fps in slow frames (16 players)`),
+              `screen ${window.innerWidth}×${window.innerHeight} @${window.devicePixelRatio}x`,
+              navigator.userAgent,
+            ].join('\n')}
+          />
+        </section>
       )}
     </main>
   );

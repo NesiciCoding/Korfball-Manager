@@ -24,6 +24,10 @@ Three.js adds about 126 kB gzipped, in a separate chunk shared with the venue's 
 
 Not measured: real phones, real GPUs, battery use, a full 8 against 8.
 
+## Measure on your own device
+
+Open the game with `?proto3d` and press **Run 20 s benchmark**. It plays 16 players on high and then low quality, and shows a result you can copy into issue #40. The screen must stay visible.
+
 ## Readability
 
 - Height is the clear gain: you can see whether a shot is rising or dropping onto the korf.
