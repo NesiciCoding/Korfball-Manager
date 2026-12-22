@@ -102,6 +102,27 @@ export const TUNING = {
     expectedPositionByTier: { 1: 9, 2: 7, 3: 5, 4: 3, 5: 1 } as Record<number, number>,
     /** Cup round the board expects a club of each tier to reach (5 rounds in a 20-club cup). */
     cupTargetRoundByTier: { 1: 2, 2: 2, 3: 3, 4: 3, 5: 4 } as Record<number, number>,
+    /** Board requests and promises. */
+    maxRequestsPerSeason: 2,
+    /** Board confidence at or above this accepts a request without a condition. */
+    requestConfidenceTrust: 45,
+    /** Board confidence at or above this accepts a request with a harder target. */
+    requestConfidenceCondition: 28,
+    /** Budget grant for each request kind (thousands of euros). */
+    requestGrant: {
+      facility_funding: 30,
+      wage_budget: 25,
+      transfer_budget: 35,
+      youth_investment: 20,
+    } as Record<string, number>,
+    /** Maximum active promises at the same time. */
+    maxActivePromises: 2,
+    /** Board confidence change for keeping or failing a promise. */
+    promiseKeptConfidence: 5,
+    promiseFailedConfidence: -8,
+    /** Young-player promise: matches needed and maximum age counted as young. */
+    promiseYoungMatches: 5,
+    promiseYoungMaxAge: 23,
   },
   competition: {
     /** Clubs promoted from Division 2 and relegated from Division 1 after each season. */

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  activeBoardPromiseCount,
   addPlayerToClub,
   advancePlayoffsToFinal,
   advanceWorldToNextSeason,
@@ -10,6 +11,12 @@ import {
   applyRoundEconomy,
   applySeasonPrizeMoney,
   buildDefaultTactics,
+  canRequestBoardSupport,
+  clamp,
+  createBoardPromise,
+  evaluateBoardPromises,
+  hasActiveBoardPromise,
+  resolveBoardRequest,
   TRAINING_OPTIONS,
   buildScoutReport,
   computeSeasonAwards,
@@ -60,6 +67,9 @@ import {
   validateTeamTactics,
 } from '../engine';
 import type {
+  BoardPromise,
+  BoardPromiseKind,
+  BoardRequestKind,
   Club,
   ConditionReport,
   DifficultyId,
@@ -294,6 +304,13 @@ interface GameStoreState {
   sellPlayer: (playerId: string) => Promise<{ ok: boolean; message: string }>;
   /** Upgrades the club facility one level and pays the cost from the budget. */
   upgradeFacility: () => Promise<{ ok: boolean; message: string }>;
+  /** Asks the board for funding; the board can accept, attach a condition or decline. */
+  requestBoardSupport: (kind: BoardRequestKind) => Promise<{ ok: boolean; message: string }>;
+  /** Makes a promise to the board or fans for the current season. */
+  makeBoardPromise: (
+    kind: BoardPromiseKind,
+    options?: { targetRound?: number; targetMatches?: number },
+  ) => Promise<{ ok: boolean; message: string }>;
   /** Takes a new job at a lower club after the board has sacked the manager. */
   takeJobAtClub: (clubId: string) => Promise<void>;
   /** Accepts an end-of-season job offer from a bigger club. */
@@ -393,6 +410,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       onboarding: { squadViewed: false, tacticsSaved: false, firstMatchPlayed: false },
       managerCareer: createManagerCareer(chosenClub.tier),
       jobOffers: [],
+      boardRequests: [],
+      boardPromises: [],
+      boardRequestsSeason: 1,
+      boardRequestsUsed: 0,
     };
     await putSaveGame(save);
     const saveSlots = await listSaveSlots();
@@ -684,6 +705,81 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return { ok: true, message };
   },
 
+  requestBoardSupport: async (kind) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const season = save.world.seasonNumber;
+    const requests = save.boardRequests ?? [];
+    const limitCheck = canRequestBoardSupport(requests, season, kind);
+    if (!limitCheck.ok) {
+      const message = limitCheck.message ?? 'The board declined the request.';
+      set({ statusMessage: message });
+      return { ok: false, message };
+    }
+    const confidence = save.boardConfidence ?? TUNING.economy.confidenceStart;
+    const outcome = resolveBoardRequest({ kind, club, confidence, requests, seasonNumber: season });
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    const nextBudget = roundMoney(budget + outcome.grantedBudget);
+    const currentTarget = get().getBoardTargetPosition();
+    const nextTarget = outcome.harderTarget ? Math.max(1, currentTarget - 1) : currentTarget;
+    const existingSeasonRequests = requests.filter((r) => r.seasonNumber === season).length;
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id ? { ...c, budget: nextBudget } : c,
+        ),
+      },
+      boardRequests: [...requests, outcome.record],
+      boardRequestsSeason: season,
+      boardRequestsUsed: existingSeasonRequests + 1,
+      boardTargetPosition: nextTarget,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({ activeSave: updatedSave, statusMessage: outcome.message });
+    return { ok: outcome.accepted, message: outcome.message };
+  },
+
+  makeBoardPromise: async (kind, options = {}) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const season = save.world.seasonNumber;
+    const promises = save.boardPromises ?? [];
+    if (hasActiveBoardPromise(promises, season, kind)) {
+      const message = 'You already made that promise this season.';
+      set({ statusMessage: message });
+      return { ok: false, message };
+    }
+    if (activeBoardPromiseCount(promises, season) >= TUNING.board.maxActivePromises) {
+      const message = `You can have at most ${TUNING.board.maxActivePromises} active promises.`;
+      set({ statusMessage: message });
+      return { ok: false, message };
+    }
+    const promise = createBoardPromise(kind, season, options);
+    if (kind === 'cup_round') {
+      const cupComp = getCupCompetition(save.world);
+      const totalRounds = cupComp?.cup.totalRounds ?? 5;
+      promise.targetRound = clamp(promise.targetRound ?? 1, 1, totalRounds);
+    }
+    const updatedSave: SaveGameData = {
+      ...save,
+      boardPromises: [...promises, promise],
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const label =
+      kind === 'young_player_minutes'
+        ? `give a U${TUNING.board.promiseYoungMaxAge + 1} player at least ${promise.targetMatches} matches`
+        : `reach cup round ${promise.targetRound}`;
+    const message = `Promise made: ${label}.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
   takeJobAtClub: async (clubId) => {
     const save = get().activeSave;
     if (!save) return;
@@ -699,6 +795,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       seasonStartAttributes: snapshotAttributes(club),
       roundReview: undefined,
       jobOffers: [],
+      boardRequestsUsed: 0,
+      boardRequestsSeason: save.world.seasonNumber,
+      boardPromises: (save.boardPromises ?? []).filter((p) => p.status !== 'active'),
       updatedAt: new Date().toISOString(),
     };
     await putSaveGame(updatedSave);
@@ -725,6 +824,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       seasonStartAttributes: snapshotAttributes(club),
       roundReview: undefined,
       jobOffers: [],
+      boardRequestsUsed: 0,
+      boardRequestsSeason: save.world.seasonNumber,
+      boardPromises: (save.boardPromises ?? []).filter((p) => p.status !== 'active'),
       updatedAt: new Date().toISOString(),
     };
     await putSaveGame(updatedSave);
@@ -806,6 +908,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         : save.boardTargetPosition,
       boardCupTargetRound: nextManagedClub ? getBoardCupTarget(nextManagedClub) : save.boardCupTargetRound,
       seasonStartAttributes: nextManagedClub ? snapshotAttributes(nextManagedClub) : {},
+      boardRequestsUsed: 0,
+      boardRequestsSeason: nextWorld.seasonNumber,
       roundReview: undefined,
       updatedAt: new Date().toISOString(),
     };
@@ -1203,6 +1307,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const history: SeasonHistoryEntry[] = [...(save.seasonHistory ?? [])];
     let confidenceAfterSeason: number | undefined;
     let sackedAfterSeason: boolean | undefined;
+    let nextBoardPromises: BoardPromise[] = save.boardPromises ?? [];
+    let boardPromiseResults: string[] | undefined;
     const leagueCompsNow = getLeagueCompetitions(world);
     const managedDivision = managedClub?.division ?? 1;
     const standingsByDivision = new Map(
@@ -1302,11 +1408,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             : c,
         );
       }
-      // Board confidence: rises when targets are met, falls when they are missed.
-      const confidenceAfter = nextBoardConfidence(save.boardConfidence ?? TUNING.economy.confidenceStart, {
-        leagueTargetMet: targetMet,
-        cupTargetMet: boardCupTargetMet,
+      // Board promises: keeping raises confidence, failing lowers it.
+      const promiseEval = evaluateBoardPromises(nextBoardPromises, {
+        seasonNumber: world.seasonNumber,
+        club: managedClub ?? world.clubs.find((c) => c.id === managedId)!,
+        seasonPlayerStats: nextPlayerStats,
+        cup: cupNow,
+        cupTargetRound: boardCupTargetRound,
       });
+      nextBoardPromises = promiseEval.promises;
+      boardPromiseResults = promiseEval.results;
+      // Board confidence: rises when targets are met, falls when they are missed.
+      const confidenceAfter = clamp(
+        nextBoardConfidence(save.boardConfidence ?? TUNING.economy.confidenceStart, {
+          leagueTargetMet: targetMet,
+          cupTargetMet: boardCupTargetMet,
+        }) + promiseEval.confidenceDelta,
+        0,
+        100,
+      );
       confidenceAfterSeason = confidenceAfter;
       sackedAfterSeason = isSackedByBoard(confidenceAfter);
       // Super Cup winner of the season that just ended (it was played before round 1).
@@ -1478,6 +1598,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       wagesPaid: managedWagesPaid,
       budgetAfter: finalManagedClub?.budget ?? 0,
       boardTargetPosition: reviewTarget,
+      promiseResults: boardPromiseResults,
     };
 
     const updatedSave: SaveGameData = {
@@ -1493,6 +1614,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       sacked: sackedAfterSeason ?? save.sacked ?? false,
       managerCareer: nextManagerCareer,
       jobOffers: nextJobOffers,
+      boardPromises: nextBoardPromises,
       version: SAVE_VERSION,
       updatedAt: new Date().toISOString(),
     };

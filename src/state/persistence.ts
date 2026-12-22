@@ -1,4 +1,6 @@
 import type {
+  BoardPromise,
+  BoardRequestRecord,
   Competition,
   DifficultyId,
   InjuryReport,
@@ -38,7 +40,7 @@ import {
   selectContinentalParticipants,
 } from '../engine';
 
-export const SAVE_VERSION = 11;
+export const SAVE_VERSION = 12;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -74,6 +76,8 @@ export interface RoundReview {
   gateIncome?: number;
   /** Sponsor income for the managed club this round (thousands of euros). */
   sponsorIncome?: number;
+  /** Board promise results when the last round decided the season. */
+  promiseResults?: string[];
 }
 
 export type ThemeId = 'arena' | 'tactical' | 'editorial';
@@ -174,6 +178,14 @@ export interface SaveGameData {
   managerCareer?: ManagerCareerRecord;
   /** Job offers from bigger clubs at the end of the season. */
   jobOffers?: JobOffer[];
+  /** Board support requests made by the manager, with their outcomes. */
+  boardRequests?: BoardRequestRecord[];
+  /** Promises made to the board and fans. */
+  boardPromises?: BoardPromise[];
+  /** Season in which the request counter applies. */
+  boardRequestsSeason?: number;
+  /** Requests used in the current season. */
+  boardRequestsUsed?: number;
 }
 
 export interface SaveSlotMeta {
@@ -453,6 +465,12 @@ export function migrateSave(save: SaveGameData): SaveGameData {
           seasons: (save.seasonHistory ?? []).length,
         },
     jobOffers: save.jobOffers ?? [],
+    boardRequests: save.boardRequests ?? [],
+    boardPromises: save.boardPromises ?? [],
+    boardRequestsSeason: save.boardRequestsSeason ?? world.seasonNumber,
+    boardRequestsUsed:
+      save.boardRequestsUsed ??
+      (save.boardRequests ?? []).filter((r) => r.seasonNumber === world.seasonNumber).length,
     world,
   };
   if (!migrated.transferMarket || migrated.transferMarket.length === 0) {
@@ -566,6 +584,10 @@ export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameD
       roundReview: parsed.roundReview,
       managerCareer: parsed.managerCareer,
       jobOffers: parsed.jobOffers,
+      boardRequests: parsed.boardRequests,
+      boardPromises: parsed.boardPromises,
+      boardRequestsSeason: parsed.boardRequestsSeason,
+      boardRequestsUsed: parsed.boardRequestsUsed,
     });
     return { ok: true, data: normalized };
   } catch (err) {
