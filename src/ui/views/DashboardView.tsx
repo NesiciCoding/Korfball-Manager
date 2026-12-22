@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   boardTargetLabel,
   buildNewsDigest,
+  createManagerCareer,
   cupTargetLabel,
   getBoardCupTarget,
   getCupCompetition,
@@ -11,6 +12,7 @@ import {
   getOverallRating,
   isBoardWarning,
   listAllFixtures,
+  managerWinRate,
   TUNING,
 } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
@@ -29,6 +31,8 @@ export function DashboardView() {
   const getScoutReport = useGameStore((s) => s.getScoutReport);
   const startNextSeason = useGameStore((s) => s.startNextSeason);
   const takeJobAtClub = useGameStore((s) => s.takeJobAtClub);
+  const acceptJobOffer = useGameStore((s) => s.acceptJobOffer);
+  const dismissJobOffers = useGameStore((s) => s.dismissJobOffers);
   const getBoardTargetPosition = useGameStore((s) => s.getBoardTargetPosition);
   const [guideHidden, setGuideHidden] = useState(false);
   const [roundHidden, setRoundHidden] = useState(false);
@@ -75,6 +79,8 @@ export function DashboardView() {
   const confidence = activeSave.boardConfidence ?? TUNING.economy.confidenceStart;
   const lowConfidence = isBoardWarning(confidence);
   const sacked = Boolean(activeSave.sacked);
+  const managerRecord = activeSave.managerCareer ?? createManagerCareer(club.tier);
+  const jobOffers = sacked ? [] : activeSave.jobOffers ?? [];
   const leagueComps = getLeagueCompetitions(activeSave.world);
   const divisionName = (division: number) =>
     leagueComps.find((c) => c.division === division)?.name ?? `Division ${division}`;
@@ -361,6 +367,106 @@ export function DashboardView() {
               >
                 Take over {c.name} ({divisionName(c.division)}, Tier {c.tier})
               </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Manager career record and reputation */}
+      <section
+        className="km-card rounded-lg border"
+        style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
+        aria-label="Manager career"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+              Manager Career
+            </h2>
+            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+              Reputation grows with wins, targets met and trophies. Bigger clubs offer jobs when it is high enough.
+            </p>
+          </div>
+          <div
+            className="rounded-md border px-3 py-1.5 text-right"
+            style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+          >
+            <div className="text-[10px] uppercase" style={{ color: 'var(--km-text-muted)' }}>
+              Reputation
+            </div>
+            <div className="font-mono text-lg font-black" style={{ color: 'var(--km-accent)' }}>
+              {managerRecord.reputation}
+            </div>
+          </div>
+        </div>
+        <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
+          {([
+            ['Seasons', managerRecord.seasons],
+            ['Matches', managerRecord.matches],
+            ['Win rate', `${Math.round(managerWinRate(managerRecord) * 100)}%`],
+            ['League titles', managerRecord.leagueTitles],
+            ['Cup wins', managerRecord.cupWins],
+            ['Super Cups', managerRecord.superCupWins],
+          ] as Array<[string, string | number]>).map(([label, value]) => (
+            <div
+              key={label}
+              className="rounded border px-2 py-1.5 text-center"
+              style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+            >
+              <div className="font-mono text-sm font-extrabold tabular-nums">{value}</div>
+              <div className="text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+                {label}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* End-of-season job offers from bigger clubs */}
+      {jobOffers.length > 0 && (
+        <section
+          className="km-card rounded-lg border"
+          style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-accent)' }}
+          aria-label="Job offers"
+        >
+          <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-accent)' }}>
+            Job Offers
+          </h2>
+          <p className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+            A bigger club wants you for next season. Accept to move, or stay with {club.name}.
+          </p>
+          <div className="mt-2 space-y-1.5">
+            {jobOffers.map((offer) => (
+              <div
+                key={offer.clubId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border p-2 text-xs"
+                style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+              >
+                <div>
+                  <span className="font-bold">{offer.clubName}</span>
+                  <span className="ml-1.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                    {divisionName(offer.division)} · Tier {offer.tier}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void acceptJobOffer(offer.clubId)}
+                    className="rounded px-2.5 py-1 text-[11px] font-bold"
+                    style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
+                  >
+                    Accept job
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void dismissJobOffers()}
+                    className="rounded border px-2.5 py-1 text-[11px] font-bold"
+                    style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
+                  >
+                    Stay at {club.name}
+                  </button>
+                </div>
+              </div>
             ))}
           </div>
         </section>

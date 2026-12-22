@@ -2,7 +2,9 @@ import type {
   Competition,
   DifficultyId,
   InjuryReport,
+  JobOffer,
   LeagueWorld,
+  ManagerCareerRecord,
   MatchEvent,
   PlayerAttributes,
   PlayerMatchStats,
@@ -17,6 +19,7 @@ import {
   CLUB_TEMPLATES,
   TUNING,
   createClubRoster,
+  createManagerCareer,
   defaultBudgetForTier,
   divisionCompetitionId,
   generateCup,
@@ -31,7 +34,7 @@ import {
   SeededRng,
 } from '../engine';
 
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -163,6 +166,10 @@ export interface SaveGameData {
   onboarding?: OnboardingState;
   /** Summary of the last completed round. */
   roundReview?: RoundReview;
+  /** Manager career record and reputation score. */
+  managerCareer?: ManagerCareerRecord;
+  /** Job offers from bigger clubs at the end of the season. */
+  jobOffers?: JobOffer[];
 }
 
 export interface SaveSlotMeta {
@@ -414,6 +421,12 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     transferMarket: save.transferMarket ?? [],
     seasonPlayerStats: save.seasonPlayerStats ?? {},
     matchSummaries: save.matchSummaries ?? {},
+    // Save v10 added the manager career record, reputation and job offers.
+    managerCareer: save.managerCareer ?? {
+      ...createManagerCareer(managedClub?.tier ?? 1),
+      seasons: (save.seasonHistory ?? []).length,
+    },
+    jobOffers: save.jobOffers ?? [],
     world,
   };
   if (!migrated.transferMarket || migrated.transferMarket.length === 0) {
@@ -525,6 +538,8 @@ export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameD
       seasonStartAttributes: parsed.seasonStartAttributes,
       onboarding: parsed.onboarding,
       roundReview: parsed.roundReview,
+      managerCareer: parsed.managerCareer,
+      jobOffers: parsed.jobOffers,
     });
     return { ok: true, data: normalized };
   } catch (err) {

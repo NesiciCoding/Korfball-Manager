@@ -119,6 +119,27 @@ export const TUNING = {
     seasonAgeFactorVeteran: 0.45,
     retireAge: 36,
   },
+  manager: {
+    /** Starting reputation = base + club tier * perTier (0-100). */
+    startReputationBase: 25,
+    startReputationPerTier: 3,
+    /** Reputation change for a match result. */
+    reputationWin: 0.4,
+    reputationDraw: 0.1,
+    reputationLoss: -0.2,
+    /** Reputation gain for meeting targets, trophies and promotion. */
+    reputationLeagueTargetMet: 4,
+    reputationCupTargetMet: 2,
+    reputationLeagueTitle: 6,
+    reputationCupWin: 4,
+    reputationSuperCupWin: 2,
+    reputationPromotion: 3,
+    /** Reputation a bigger club needs before it offers the manager a job. */
+    offerReputationBase: 40,
+    /** Extra reputation needed for each tier step up. */
+    offerReputationPerTierDiff: 8,
+    maxJobOffers: 2,
+  },
   morale: {
     /** Morale range (0-100, 50 = neutral). */
     min: 15,
