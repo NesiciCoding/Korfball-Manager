@@ -74,6 +74,10 @@ export interface Player {
   morale: number;
   /** Remaining matches sidelined by injury (0 = healthy). */
   injuryMatches: number;
+  /** Season number in which the contract ends (the player is free after that season). */
+  contractEnd?: number;
+  /** Agreed wage (thousands of euros per round). Overrides the wage formula when set. */
+  wage?: number;
 }
 
 export interface ClubIdentity {

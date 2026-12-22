@@ -491,16 +491,28 @@ describe('Career loop, economy and season rollover', () => {
         { excludeClubId: managedId },
       );
       world = next;
-      expect(transferMarket).toHaveLength(12 - world.clubs.reduce((sum, c) => sum + c.roster.filter((p) => p.id.startsWith(`fa-s${season}-`)).length, 0));
+      // All unsold free agents of the season market stay on the market; released players join it too.
+      const faListings = transferMarket.filter((l) => l.player.id.startsWith(`fa-s${season}-`));
+      const signedFa = world.clubs.reduce(
+        (sum, c) => sum + c.roster.filter((p) => p.id.startsWith(`fa-s${season}-`)).length,
+        0,
+      );
+      expect(faListings).toHaveLength(12 - signedFa);
+      const rosterIds = new Set(world.clubs.flatMap((c) => c.roster.map((p) => p.id)));
+      expect(transferMarket.every((l) => !rosterIds.has(l.player.id))).toBe(true);
       const aiSigned = world.clubs.some((c) => c.id !== managedId && c.roster.some((p) => p.id.startsWith(`fa-s${season}-`)));
       if (aiSigned) seasonsWithSigning++;
       for (const club of world.clubs) {
         for (const gender of ['M', 'F'] as const) {
           const count = club.roster.filter((p) => p.gender === gender).length;
-          expect(count).toBeGreaterThanOrEqual(7);
+          // AI clubs stay at 7-8 per gender; the managed club can lose expired contracts down to 5.
+          if (club.id !== managedId) expect(count).toBeGreaterThanOrEqual(7);
+          else expect(count).toBeGreaterThanOrEqual(5);
           expect(count).toBeLessThanOrEqual(8);
         }
-        expect(validateTeamTactics(club.roster, club.defaultTactics).valid).toBe(true);
+        if (club.id !== managedId) {
+          expect(validateTeamTactics(club.roster, club.defaultTactics).valid).toBe(true);
+        }
       }
     }
     // AI clubs sign free agents in most seasons, and never for the managed club.

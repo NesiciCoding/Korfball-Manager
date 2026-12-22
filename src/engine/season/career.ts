@@ -138,16 +138,71 @@ function roundWage(value: number): number {
  * scales the same way, so their wage bills fit their smaller gate and sponsor
  * income. One player's wage is rounded to €10; the club bill is rounded to €100.
  */
-export function playerWage(player: Player, division = 1): number {
+function basePlayerWage(player: Player, division = 1): number {
   const e = TUNING.economy;
   const ovr = getOverallRating(player);
   const factor = e.wageDivisionFactor[division] ?? 1;
   return roundWage(Math.max(e.wageMin * factor, (ovr - e.wageOffset) * e.wageRate * factor));
 }
 
+export function playerWage(player: Player, division = 1): number {
+  // An agreed contract wage replaces the formula wage.
+  return player.wage !== undefined ? roundWage(player.wage) : basePlayerWage(player, division);
+}
+
 /** Total wage bill of a club in thousands of euros per round. */
 export function clubWageBill(club: Club): number {
   return roundMoney(club.roster.reduce((sum, p) => sum + playerWage(p, club.division), 0));
+}
+
+/** End season of a player contract. Players without one get the minimum initial length. */
+export function contractEndOf(player: Player, season = 1): number {
+  return player.contractEnd ?? season + TUNING.contracts.initialMinYears - 1;
+}
+
+/** True when the contract ends at or before the given season (the player is free after it). */
+export function isContractExpired(player: Player, season: number): boolean {
+  return player.contractEnd !== undefined && player.contractEnd <= season;
+}
+
+/** Season totals used to judge whether a player had a strong season. */
+export interface PlayerSeasonForm {
+  matches: number;
+  goals: number;
+  assists: number;
+  ratingSum: number;
+}
+
+/** True when a player had a strong season: high average rating or many goals. */
+export function hadStrongSeason(player: Player, stats?: PlayerSeasonForm): boolean {
+  const c = TUNING.contracts;
+  if (stats && stats.matches >= c.strongSeasonMinMatches) {
+    return stats.ratingSum / stats.matches >= c.strongSeasonMinRating || stats.goals >= c.strongSeasonMinGoals;
+  }
+  return player.form >= 60;
+}
+
+/** Wage (thousands of euros per round) a player asks for when renewing. */
+export function renewalWageDemand(player: Player, division = 1, stats?: PlayerSeasonForm): number {
+  const c = TUNING.contracts;
+  const base = basePlayerWage(player, division);
+  const current = player.wage ?? base;
+  const multiplier = hadStrongSeason(player, stats) ? c.strongSeasonWageMultiplier : c.normalWageMultiplier;
+  return Math.max(roundWage(current), roundWage(base * multiplier));
+}
+
+/** Returns a renewed copy of the player with a new wage and contract end season. */
+export function renewPlayerContract(
+  player: Player,
+  division: number,
+  season: number,
+  stats?: PlayerSeasonForm,
+): Player {
+  return {
+    ...player,
+    wage: renewalWageDemand(player, division, stats),
+    contractEnd: Math.max(contractEndOf(player, season), season + TUNING.contracts.renewalYears - 1),
+  };
 }
 
 /** League finish the board expects from a club this season, based on tier and difficulty. */
@@ -388,9 +443,11 @@ export function assignDivisionTiers(clubs: Club[]): void {
   }
 }
 
-/** Adds a fit copy of a player to a club roster. */
-export function addPlayerToClub(club: Club, player: Player): void {
-  club.roster.push({ ...structuredClone(player), fitness: 100, injuryMatches: 0 });
+/** Adds a fit copy of a player to a club roster. An optional contract end is assigned to the copy. */
+export function addPlayerToClub(club: Club, player: Player, contractEnd?: number): void {
+  const added = { ...structuredClone(player), fitness: 100, injuryMatches: 0 };
+  if (contractEnd !== undefined) added.contractEnd = contractEnd;
+  club.roster.push(added);
 }
 
 function hasGenderRoom(club: Club, gender: Gender): boolean {
@@ -484,7 +541,7 @@ export function runAiFreeAgentSignings(
         .sort((a, b) => getOverallRating(a) - getOverallRating(b))[0];
       if (weakest) buyer.roster = buyer.roster.filter((p) => p.id !== weakest.id);
     }
-    addPlayerToClub(buyer, player);
+    addPlayerToClub(buyer, player, world.seasonNumber + TUNING.contracts.renewalYears - 1);
     open.delete(listing);
   }
   return listings.filter((l) => open.has(l));
@@ -880,6 +937,8 @@ export function advanceWorldToNextSeason(
   }
 
   const intakeRoles: readonly PlayerRole[] = ['shooter', 'rebounder', 'playmaker', 'allrounder'];
+  const contractsCfg = TUNING.contracts;
+  const releasedListings: TransferListing[] = [];
   const clubs: Club[] = world.clubs.map((club) => {
     const focus = club.trainingFocus ?? 'balanced';
     const roster: Player[] = [];
@@ -896,11 +955,49 @@ export function advanceWorldToNextSeason(
           false,
           [18, 19],
         );
+        youth.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
         roster.push(youth);
       } else {
         roster.push(aged);
       }
     });
+
+    // Contracts that end after the season just played: the managed club loses the
+    // player for free, while AI clubs renew or release the player.
+    const nextClubDivision = nextDivision.get(club.id) ?? club.division;
+    const groupRemaining: Record<Gender, number> = {
+      F: roster.filter((p) => p.gender === 'F').length,
+      M: roster.filter((p) => p.gender === 'M').length,
+    };
+    const keptRoster: Player[] = [];
+    for (const p of roster) {
+      if (!isContractExpired(p, world.seasonNumber)) {
+        keptRoster.push(p);
+        continue;
+      }
+      if (club.id === options.excludeClubId) {
+        // The managed club can lose expired players for free, but stays at 5 per gender
+        // so it can always field two vaks. When the group is small, the player stays on a new deal.
+        if (groupRemaining[p.gender] > 5) {
+          releasedListings.push({ player: p, price: playerValue(p) });
+          groupRemaining[p.gender] -= 1;
+          continue;
+        }
+        p.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
+        p.wage = renewalWageDemand(p, nextClubDivision);
+        keptRoster.push(p);
+        continue;
+      }
+      const canRelease = groupRemaining[p.gender] > contractsCfg.aiReleaseMinSquadPerGender;
+      if (!canRelease || rng.chance(contractsCfg.aiRenewChance)) {
+        p.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
+        p.wage = renewalWageDemand(p, nextClubDivision);
+        keptRoster.push(p);
+      } else {
+        releasedListings.push({ player: p, price: playerValue(p) });
+        groupRemaining[p.gender] -= 1;
+      }
+    }
 
     let budget = roundMoney(
       (club.budget ?? defaultBudgetForTier(club.tier)) +
@@ -919,8 +1016,8 @@ export function advanceWorldToNextSeason(
     }
     const rebuilt: Club = {
       ...club,
-      division: nextDivision.get(club.id) ?? club.division,
-      roster,
+      division: nextClubDivision,
+      roster: keptRoster,
       facilityLevel: level,
       budget,
     };
@@ -945,6 +1042,7 @@ export function advanceWorldToNextSeason(
         false,
         [16, 18],
       );
+      youth.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
       const sameGender = rebuilt.roster.filter((p) => p.gender === gender);
       if (sameGender.length < 8) {
         rebuilt.roster.push(youth);
@@ -961,9 +1059,11 @@ export function advanceWorldToNextSeason(
   // listings that are left are on the market for the manager.
   const nextWorld: LeagueWorld = { ...world, seasonNumber: nextSeason, clubs };
   const marketRng = new SeededRng((world.seed ^ (nextSeason * 104729)) >>> 0);
+  // Released players join the new season market for the manager (and AI clubs).
+  const marketListings = [...generateTransferMarket(nextWorld, marketRng), ...releasedListings];
   const transferMarket = runAiFreeAgentSignings(
     nextWorld,
-    generateTransferMarket(nextWorld, marketRng),
+    marketListings,
     marketRng,
     options.excludeClubId,
   );

@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import {
   clubWageBill,
+  contractEndOf,
   defaultBudgetForTier,
   getOverallRating,
+  isContractExpired,
   playerValue,
   playerWage,
+  renewalWageDemand,
 } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
 import { GenderBadge, RatingPill, RoleTag } from '../components/Badges';
@@ -15,6 +18,7 @@ export function TransfersView() {
   const getManagedClub = useGameStore((s) => s.getManagedClub);
   const signFreeAgent = useGameStore((s) => s.signFreeAgent);
   const sellPlayer = useGameStore((s) => s.sellPlayer);
+  const renewPlayerContract = useGameStore((s) => s.renewPlayerContract);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const club = getManagedClub();
@@ -34,6 +38,13 @@ export function TransfersView() {
     const res = await sellPlayer(playerId);
     setNotice({ ok: res.ok, text: res.message });
   };
+
+  const handleRenew = async (playerId: string) => {
+    const res = await renewPlayerContract(playerId);
+    setNotice({ ok: res.ok, text: res.message });
+  };
+
+  const seasonNumber = activeSave.world.seasonNumber;
 
   return (
     <div className="space-y-3">
@@ -111,7 +122,7 @@ export function TransfersView() {
                       <div className="mt-1 font-mono text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
                         Age {player.age} · Pot {player.potential} · SHT {player.attributes.shooting} · MRK{' '}
                         {player.attributes.marking} · REB {player.attributes.rebounding} · STA{' '}
-                        {player.attributes.stamina} · Wage €{playerWage(player, club.division)}k/rd
+                        {player.attributes.stamina} · Wage €{playerWage(player, club.division)}k/rd · Free agent
                       </div>
                     </div>
                     <button
@@ -164,19 +175,42 @@ export function TransfersView() {
                         <RatingPill value={getOverallRating(p)} />
                       </div>
                       <div className="mt-0.5 font-mono text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
-                        Age {p.age} · FIT {p.fitness}% · Wage €{playerWage(p, club.division)}k/rd{injured ? ` · INJ ${p.injuryMatches}` : ''}
+                        Age {p.age} · FIT {p.fitness}% · Wage €{playerWage(p, club.division)}k/rd ·{' '}
+                        <span
+                          style={{
+                            color: isContractExpired(p, seasonNumber)
+                              ? 'var(--km-bad)'
+                              : contractEndOf(p, seasonNumber) - seasonNumber <= 1
+                                ? 'var(--km-accent)'
+                                : undefined,
+                          }}
+                        >
+                          Contract S{contractEndOf(p, seasonNumber)}
+                        </span>
+                        {injured ? ` · INJ ${p.injuryMatches}` : ''}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={count <= 5 || injured}
-                      onClick={() => void handleSell(p.id)}
-                      className="rounded border px-2.5 py-1 text-[11px] font-bold disabled:opacity-40"
-                      style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
-                      title={injured ? 'Injured players cannot be sold' : count <= 5 ? 'Minimum 5 per gender' : 'Sell player'}
-                    >
-                      Sell €{fee}k
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleRenew(p.id)}
+                        className="rounded border px-2.5 py-1 text-[11px] font-bold"
+                        style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
+                        title={`Renew for €${renewalWageDemand(p, club.division, activeSave.seasonPlayerStats[p.id])}k/rd`}
+                      >
+                        Renew €{renewalWageDemand(p, club.division, activeSave.seasonPlayerStats[p.id])}k
+                      </button>
+                      <button
+                        type="button"
+                        disabled={count <= 5 || injured}
+                        onClick={() => void handleSell(p.id)}
+                        className="rounded border px-2.5 py-1 text-[11px] font-bold disabled:opacity-40"
+                        style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
+                        title={injured ? 'Injured players cannot be sold' : count <= 5 ? 'Minimum 5 per gender' : 'Sell player'}
+                      >
+                        Sell €{fee}k
+                      </button>
+                    </div>
                   </div>
                 );
               })}

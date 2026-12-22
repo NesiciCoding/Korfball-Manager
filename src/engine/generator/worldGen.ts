@@ -168,6 +168,11 @@ export function generateLeagueWorld(
     const clubId = `club-${clubIdx + 1}`;
     const division = Math.floor(clubIdx / perDivision) + 1;
     const roster = createClubRoster(rng, clubId, tpl.tier);
+    // Spread initial contract lengths so not every player expires in the same season.
+    const contractSpan = TUNING.contracts.initialMaxYears - TUNING.contracts.initialMinYears + 1;
+    roster.forEach((player, idx) => {
+      player.contractEnd = TUNING.contracts.initialMinYears + (idx % contractSpan);
+    });
     const club: Club = {
       id: clubId,
       name: tpl.name,

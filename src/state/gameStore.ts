@@ -30,6 +30,7 @@ import {
   getPromotionPlayoffCompetition,
   getSuperCupCompetition,
   isBoardTargetMet,
+  isContractExpired,
   isSackedByBoard,
   leagueFixturePrefix,
   leaguePrizeForPosition,
@@ -40,6 +41,7 @@ import {
   payCupRoundPrizes,
   playerValue,
   progressCup,
+  renewPlayerContract as renewContractTerms,
   roundMoney,
   SeededRng,
   simulateMatch,
@@ -267,6 +269,8 @@ interface GameStoreState {
   setTrainingFocus: (focus: TrainingFocus) => Promise<void>;
   /** Marks one step of the first-week guide as done. */
   markOnboardingStep: (step: keyof OnboardingState) => Promise<void>;
+  /** Gives a managed player a new contract with the requested wage and end season. */
+  renewPlayerContract: (playerId: string) => Promise<{ ok: boolean; message: string }>;
   /** League finish the board expects from the managed club this season. */
   getBoardTargetPosition: () => number;
   signFreeAgent: (playerId: string) => Promise<{ ok: boolean; message: string }>;
@@ -462,6 +466,33 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ activeSave: updatedSave });
   },
 
+  renewPlayerContract: async (playerId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const player = club.roster.find((p) => p.id === playerId);
+    if (!player) return { ok: false, message: 'Player not found.' };
+    const season = save.world.seasonNumber;
+    const renewed = renewContractTerms(player, club.division, season, save.seasonPlayerStats[playerId]);
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id
+            ? { ...c, roster: c.roster.map((p) => (p.id === playerId ? renewed : p)) }
+            : c,
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `${renewed.firstName} ${renewed.lastName} signed a new contract until S${renewed.contractEnd} at €${renewed.wage}k per round.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
   signFreeAgent: async (playerId) => {
     const save = get().activeSave;
     if (!save) return { ok: false, message: 'No active save.' };
@@ -478,7 +509,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return { ok: false, message: `Squad limit reached (max ${MAX_SQUAD_PER_GENDER} per gender).` };
     }
 
-    const signedPlayer = { ...structuredClone(listing.player), fitness: 100, injuryMatches: 0 };
+    const signedPlayer = {
+      ...structuredClone(listing.player),
+      fitness: 100,
+      injuryMatches: 0,
+      contractEnd: save.world.seasonNumber + TUNING.contracts.renewalYears - 1,
+    };
     const nextRoster = [...club.roster, signedPlayer];
     let nextTactics = club.defaultTactics;
     try {
@@ -540,7 +576,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const buyer = findAiBuyer(world, player, fee, club.id);
     if (buyer) {
       buyer.budget = roundMoney((buyer.budget ?? defaultBudgetForTier(buyer.tier)) - fee);
-      addPlayerToClub(buyer, player);
+      addPlayerToClub(buyer, player, save.world.seasonNumber + TUNING.contracts.renewalYears - 1);
     }
     const updatedSave: SaveGameData = {
       ...save,
@@ -645,6 +681,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({ statusMessage: 'Play the promotion play-off before starting the next season.' });
       return;
     }
+    const expiringBeforeRollover =
+      save.world.clubs
+        .find((c) => c.id === save.managedClubId)
+        ?.roster.filter((p) => isContractExpired(p, save.world.seasonNumber)).length ?? 0;
     const rng = new SeededRng((save.world.seed ^ (save.world.seasonNumber * 7919)) >>> 0);
     // The rollover includes AI clubs signing free agents; the market that is
     // left over is for the manager.
@@ -679,8 +719,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeTab: 'dashboard',
       liveFixtureId: null,
       statusMessage: `Season ${nextWorld.seasonNumber} is ready. Players aged and developed.${
-        intakeCount > 0 ? ` Youth intake: ${intakeCount} new ${intakeCount === 1 ? 'player' : 'players'}.` : ''
-      }`,
+        expiringBeforeRollover > 0
+          ? ` ${expiringBeforeRollover} contract${expiringBeforeRollover === 1 ? '' : 's'} expired.`
+          : ''
+      }${intakeCount > 0 ? ` Youth intake: ${intakeCount} new ${intakeCount === 1 ? 'player' : 'players'}.` : ''}`,
     });
   },
 

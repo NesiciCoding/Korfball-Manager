@@ -31,7 +31,7 @@ import {
   SeededRng,
 } from '../engine';
 
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -299,12 +299,20 @@ export function migrateSave(save: SaveGameData): SaveGameData {
   });
   const { schedule: _legacySchedule, ...worldWithoutLegacy } = rawWorld;
 
-  const clubs = rawWorld.clubs.map((club) => ({
+  // Save v9 added player contracts. Older saves get varied end seasons from the current season.
+  const currentSeason = rawWorld.seasonNumber ?? 1;
+  const clubs = rawWorld.clubs.map((club, clubIdx) => ({
     ...club,
     budget: club.budget ?? defaultBudgetForTier(club.tier),
     trainingFocus: club.trainingFocus ?? 'balanced',
     facilityLevel: club.facilityLevel ?? 1,
     division: club.division ?? 1,
+    roster: club.roster.map((player, playerIdx) => ({
+      ...player,
+      contractEnd:
+        player.contractEnd ??
+        currentSeason + TUNING.contracts.initialMinYears - 1 + ((clubIdx + playerIdx) % Math.max(1, TUNING.contracts.initialMaxYears - TUNING.contracts.initialMinYears + 1)),
+    })),
   }));
 
   const world: LeagueWorld = {

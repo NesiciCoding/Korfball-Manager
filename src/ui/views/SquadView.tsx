@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   clubWageBill,
+  contractEndOf,
   defaultBudgetForTier,
   facilityLevel,
   facilityUpgradeCost,
   getOverallRating,
+  isContractExpired,
   playerWage,
+  renewalWageDemand,
   TRAINING_OPTIONS,
   TUNING,
 } from '../../engine';
@@ -24,7 +27,9 @@ export function SquadView() {
   const setTrainingFocus = useGameStore((s) => s.setTrainingFocus);
   const upgradeFacility = useGameStore((s) => s.upgradeFacility);
   const markOnboardingStep = useGameStore((s) => s.markOnboardingStep);
+  const renewPlayerContract = useGameStore((s) => s.renewPlayerContract);
   const [facilityNotice, setFacilityNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [contractNotice, setContractNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [genderFilter, setGenderFilter] = useState<'ALL' | Gender>('ALL');
   const [roleFilter, setRoleFilter] = useState<'ALL' | PlayerRole>('ALL');
@@ -106,6 +111,15 @@ export function SquadView() {
   const selectedStartAttrs = selectedPlayer
     ? activeSave.seasonStartAttributes?.[selectedPlayer.id]
     : undefined;
+  const seasonNumber = activeSave.world.seasonNumber;
+  const selectedContractEnd = selectedPlayer ? contractEndOf(selectedPlayer, seasonNumber) : 0;
+  const selectedWageDemand = selectedPlayer
+    ? renewalWageDemand(selectedPlayer, club.division, selectedSeason)
+    : 0;
+  const handleRenew = async (playerId: string) => {
+    const res = await renewPlayerContract(playerId);
+    setContractNotice({ ok: res.ok, text: res.message });
+  };
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -301,6 +315,7 @@ export function SquadView() {
                     Age{sortIndicator('age')}
                   </button>
                 </th>
+                <th className="px-1.5 py-2 text-right">Contract</th>
                 {preset === 'overview' && (
                   <>
                     <th className="px-1.5 py-2 text-right">
@@ -398,6 +413,19 @@ export function SquadView() {
                       <RatingPill value={ovr} />
                     </td>
                     <td className="km-row px-1.5 text-right font-mono tabular-nums">{p.age}</td>
+                    <td
+                      className="km-row px-1.5 text-right font-mono text-[11px] tabular-nums"
+                      style={{
+                        color: isContractExpired(p, seasonNumber)
+                          ? 'var(--km-bad)'
+                          : contractEndOf(p, seasonNumber) - seasonNumber <= 1
+                            ? 'var(--km-accent)'
+                            : 'var(--km-text-muted)',
+                      }}
+                      title={`Contract ends after season ${contractEndOf(p, seasonNumber)}`}
+                    >
+                      S{contractEndOf(p, seasonNumber)}
+                    </td>
 
                     {preset === 'overview' && (
                       <>
@@ -524,6 +552,44 @@ export function SquadView() {
                 : ' (at potential)'}
               {selectedStartAttrs ? ' · +/− shows change since season start' : ''}
             </div>
+          </div>
+
+          <div className="mt-2 rounded border p-2.5 text-[11px]" style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+                Contract
+              </span>
+              <span className="font-mono text-[11px] font-bold">
+                Until S{selectedContractEnd}
+                {isContractExpired(selectedPlayer, seasonNumber)
+                  ? ' (expires after this season)'
+                  : selectedContractEnd - seasonNumber <= 1
+                    ? ' (expires next off-season)'
+                    : ''}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-2">
+              <span style={{ color: 'var(--km-text-muted)' }}>
+                Renewal ask: <strong>€{selectedWageDemand}k</strong> per round
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleRenew(selectedPlayer.id)}
+                className="rounded px-2.5 py-1 text-[11px] font-bold"
+                style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
+              >
+                Offer renewal
+              </button>
+            </div>
+            {contractNotice && (
+              <div
+                role="status"
+                className="mt-1.5 text-[10px] font-semibold"
+                style={{ color: contractNotice.ok ? 'var(--km-good)' : 'var(--km-bad)' }}
+              >
+                {contractNotice.text}
+              </div>
+            )}
           </div>
 
           <h4 className="mt-4 text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
