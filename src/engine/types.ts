@@ -116,6 +116,18 @@ export interface Club {
   lossStreak?: number;
   /** Home name culture for players generated for this club. */
   culture?: NameCultureId;
+  /** Ticket price setting for home matches. */
+  ticketPriceId?: 'low' | 'standard' | 'high';
+  /** Sponsor deals signed by the club for the current season. */
+  sponsorDeals?: Array<{
+    seasonNumber: number;
+    slot: 'main' | 'shirt' | 'naming';
+    sponsorName: string;
+    basePerRound: number;
+    target: { kind: 'league_position' | 'cup_round'; value: number; label: string };
+    bonus: number;
+    penalty: number;
+  }>;
 }
 
 export interface VakLineup {
@@ -583,6 +595,16 @@ export interface SeasonHistoryEntry {
   managedPromoted?: boolean;
   /** True when the managed club was relegated that season. */
   managedRelegated?: boolean;
+  /** Sponsor deal target results for the managed club that season. */
+  managedSponsorDeals?: Array<{
+    slot: string;
+    sponsorName: string;
+    label: string;
+    met: boolean;
+    amount: number;
+  }>;
+  /** Net sponsor deal bonus (bonuses minus cuts) paid to the managed club. */
+  managedSponsorDealNet?: number;
 }
 
 export interface TransferListing {

@@ -343,9 +343,19 @@ export function DashboardView() {
                 Finances & board
               </div>
               <div className="mt-1 space-y-1 text-xs">
+                {roundReview.matchIncome !== undefined && (
+                  <div>
+                    Match income: <strong>€{roundReview.matchIncome}k</strong>
+                  </div>
+                )}
                 <div>
                   Wages paid: <strong>€{roundReview.wagesPaid}k</strong>
                 </div>
+                {roundReview.upkeep !== undefined && roundReview.upkeep > 0 && (
+                  <div>
+                    Facility upkeep: <strong>€{roundReview.upkeep}k</strong>
+                  </div>
+                )}
                 {roundReview.attendance !== undefined && roundReview.attendance > 0 && (
                   <div>
                     Home crowd: <strong>{roundReview.attendance}</strong> fans · Gate:{' '}
@@ -360,6 +370,24 @@ export function DashboardView() {
                 <div>
                   Budget now: <strong style={{ color: 'var(--km-accent)' }}>€{roundReview.budgetAfter}k</strong>
                 </div>
+                {roundReview.sponsorDealResults && roundReview.sponsorDealResults.length > 0 && (
+                  <div className="text-[11px]">
+                    Sponsor targets:{' '}
+                    {roundReview.sponsorDealResults.map((r) => (
+                      <span key={r.slot} style={{ color: r.met ? 'var(--km-good)' : 'var(--km-bad)' }}>
+                        {r.sponsorName} {r.met ? 'met' : 'missed'} ({r.amount >= 0 ? `+€${r.amount}k` : `-€${Math.abs(r.amount)}k`}){' '}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('finances')}
+                  className="text-[11px] font-semibold hover:underline"
+                  style={{ color: 'var(--km-accent)' }}
+                >
+                  Open finances →
+                </button>
                 {roundReview.cupPrizeWon !== undefined && (
                   <div>
                     Cup prize won: <strong style={{ color: 'var(--km-good)' }}>+€{roundReview.cupPrizeWon}k</strong>

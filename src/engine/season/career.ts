@@ -9,6 +9,12 @@ import { computeStandings } from './standings';
 import { cupTargetLabel, generateCup } from './cup';
 import { generateContinentalCup, selectContinentalParticipants } from './continentalCup';
 import { createSuperCup } from './superCup';
+import {
+  facilityUpkeep,
+  sponsorDealIncome,
+  ticketDemandFactor,
+  ticketPriceMultiplier,
+} from './finance';
 import { generateInternationalClubs, generatePlayer } from '../generator/worldGen';
 import type {
   Club,
@@ -277,6 +283,10 @@ export interface RoundEconomyResult {
   gateByClub: Record<string, number>;
   /** Sponsor income for each club (thousands of euros). */
   sponsorByClub: Record<string, number>;
+  /** Match income per club, without ticket gate income (thousands of euros). */
+  matchIncomeByClub: Record<string, number>;
+  /** Facility upkeep per club (thousands of euros). */
+  upkeepByClub: Record<string, number>;
 }
 
 /**
@@ -302,6 +312,7 @@ export function applyRoundEconomy(
   const homeFactor = (clubId: string) =>
     1 + eco.facilityIncomeBonus * (facilityLevel(clubById.get(clubId) ?? {}) - 1);
   const income = new Map<string, number>();
+  const matchIncomeByClub: Record<string, number> = {};
   const gateByClub: Record<string, number> = {};
   const attendanceByClub: Record<string, number> = {};
   for (const res of results) {
@@ -314,33 +325,57 @@ export function applyRoundEconomy(
     const homeClub = clubById.get(res.homeClubId);
     let gate = 0;
     if (homeClub) {
-      const attendance = expectedAttendance(homeClub, { cup: cupHome.has(homeClub.id) });
+      // Ticket pricing changes demand: cheaper tickets fill more seats.
+      const attendance = Math.round(
+        expectedAttendance(homeClub, { cup: cupHome.has(homeClub.id) }) * ticketDemandFactor(homeClub),
+      );
       attendanceByClub[homeClub.id] = (attendanceByClub[homeClub.id] ?? 0) + attendance;
-      gate = roundMoney(attendance * eco.ticketPrice * incomeFactor(homeClub.id));
+      gate = roundMoney(
+        attendance * eco.ticketPrice * ticketPriceMultiplier(homeClub) * incomeFactor(homeClub.id),
+      );
       gateByClub[homeClub.id] = roundMoney((gateByClub[homeClub.id] ?? 0) + gate);
     }
+    matchIncomeByClub[res.homeClubId] = roundMoney(
+      (matchIncomeByClub[res.homeClubId] ?? 0) + homeIncome,
+    );
+    matchIncomeByClub[res.awayClubId] = roundMoney(
+      (matchIncomeByClub[res.awayClubId] ?? 0) + awayIncome,
+    );
     income.set(res.homeClubId, (income.get(res.homeClubId) ?? 0) + homeIncome + gate);
     income.set(res.awayClubId, (income.get(res.awayClubId) ?? 0) + awayIncome);
   }
   const wagesByClub: Record<string, number> = {};
   const incomeByClub: Record<string, number> = {};
   const sponsorByClub: Record<string, number> = {};
+  const upkeepByClub: Record<string, number> = {};
   for (const club of world.clubs) {
     const budget = club.budget ?? defaultBudgetForTier(club.tier);
-    const sponsor = sponsorIncome(club);
+    // Sponsor income = base league deal plus any signed sponsor deals for this season.
+    const sponsor = roundMoney(sponsorIncome(club) + sponsorDealIncome(club, world.seasonNumber));
     const totalIncome = roundMoney((income.get(club.id) ?? 0) + sponsor);
     sponsorByClub[club.id] = sponsor;
     incomeByClub[club.id] = totalIncome;
     if (!chargeWages) {
       wagesByClub[club.id] = 0;
+      upkeepByClub[club.id] = 0;
       club.budget = roundMoney(budget + totalIncome);
       continue;
     }
     const bill = clubWageBill(club);
+    const upkeep = facilityUpkeep(club);
     wagesByClub[club.id] = bill;
-    club.budget = Math.max(0, roundMoney(budget + totalIncome - bill));
+    upkeepByClub[club.id] = upkeep;
+    club.budget = Math.max(0, roundMoney(budget + totalIncome - bill - upkeep));
   }
-  return { wagesByClub, incomeByClub, attendanceByClub, gateByClub, sponsorByClub };
+  return {
+    wagesByClub,
+    incomeByClub,
+    attendanceByClub,
+    gateByClub,
+    sponsorByClub,
+    matchIncomeByClub,
+    upkeepByClub,
+  };
 }
 
 /** Board confidence after a season: rises when targets are met, falls when they are missed. */
