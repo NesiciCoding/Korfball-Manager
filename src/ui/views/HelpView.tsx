@@ -68,7 +68,7 @@ const RULE_SECTIONS: Array<{ title: string; points: string[] }> = [
       'Below that, poule winners go up and the last team of a poule goes down. Some classes have extra rules for second teams and wildcards.',
       'U19, U17 and U15 squads are weaker than the senior teams, and grow as their players get older.',
       'Each club has one pathway: U15, U17, U19, then the senior teams. Over-age players move up. Youth teams do not trade players.',
-      'The Academy screen lists the other teams of your club. You can call up players from the teams below yours.',
+      'All teams of a club share its name: 1, 2, 3, then U19-1, U17-1 and so on. The Academy screen lists them, and you can call up players from the teams below yours.',
       'Reputation brings job offers from higher levels. An accepted job starts next season.',
       'The National Cup, Continental Cup and Super Cup are only played at Korfbal League and Korfbal League 2 level.',
       'The League screen has an Honours & Records tab: all-time titles, cup wins, promotions and top scorers.',

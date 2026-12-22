@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { affiliateClassName, callUpBlock, callUpSources, getOverallRating } from '../../engine';
+import { affiliateClassName, callUpBlock, callUpSources, familyTeams, getOverallRating } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
 
 /** The other teams of the club, with call-ups from the teams below the managed one. */
@@ -9,7 +9,9 @@ export function ClubTeams() {
   const [open, setOpen] = useState<string | null>(null);
   if (!activeSave) return null;
   const { world, managedClubId } = activeSave;
-  const teams = world.affiliates ?? [];
+  // First team at the top, then down the pathway.
+  const order = familyTeams(world.pyramid, managedClubId).map((t) => t.id).reverse();
+  const teams = [...(world.affiliates ?? [])].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   if (teams.length === 0) return null;
   const sources = new Set(callUpSources(world, managedClubId).map((c) => c.id));
   const muted = { color: 'var(--km-text-muted)' };

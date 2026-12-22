@@ -41,7 +41,7 @@ Not modelled: age limits for youth teams, player eligibility between teams (arti
 - Clubs, names and towns are fictional. The first 20 clubs are the game's original ones.
 - The National Cup, Continental Cup and Super Cup exist only at Korfbal League and Korfbal League 2 level.
 - Youth squads are below the senior level of their club: U19 6 rating points, U17 12 and U15 18 (`youthHandicap`).
-- `LeagueWorld.affiliates` holds full squads for the other teams of the managed club (first team, best reserve, first U19, U17 and U15), when the club has them. Over-age youth players (U19 18, U17 16, U15 14) move up to the next of these teams, youth teams get new young players, and the manager can call players up from teams below theirs. The managed club's academy raises the level of new youngsters in these teams. Youth teams do not trade.
+- `LeagueWorld.affiliates` holds full squads for every other team of the managed club. All teams carry the club name with a team number or age group ("Name 1", "Name 2", "Name U19-1"). A team can call up from younger age groups and from lower teams of its own level. Over-age youth players (U19 18, U17 16, U15 14) move up to the next of these teams, youth teams get new young players, and the manager can call players up from teams below theirs. The managed club's academy raises the level of new youngsters in these teams. Youth teams do not trade.
 - Only the strongest clubs have youth teams in the pyramid (150 U19, 130 U17 and U15), so small clubs have a shorter pathway.
 - A manager moves up by promotion or by accepting a job, which starts next season.
 - Saves older than format v19 cannot be loaded.

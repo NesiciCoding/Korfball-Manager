@@ -37,10 +37,10 @@ export function toPyramidState(world: PyramidWorld): PyramidState {
 
 const clubIndex = (clubId: string) => Number(clubId.replace('club-', '')) - 1;
 
+/** Every team of a club carries the club name; only the number and age group differ. */
 export function teamName(team: PyramidTeam): string {
   const name = clubTemplate(clubIndex(team.clubId)).name;
-  if (team.category === 'first') return name;
-  if (team.category === 'reserve') return `${name} ${team.number}`;
+  if (team.category === 'first' || team.category === 'reserve') return `${name} ${team.number}`;
   return `${name} ${team.category.toUpperCase()}-${team.number}`;
 }
 

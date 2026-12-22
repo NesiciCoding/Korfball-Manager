@@ -20,7 +20,7 @@ function expectHomeCultureNames(homeCulture: NameCultureId | undefined, player: 
 }
 
 function templateCulture(name: string): NameCultureId | undefined {
-  return CLUB_TEMPLATES.find((t) => t.name === name)?.culture;
+  return CLUB_TEMPLATES.find((t) => t.name === name.replace(/ 1$/, ''))?.culture;
 }
 
 describe('Club home culture wiring', () => {

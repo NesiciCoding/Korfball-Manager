@@ -21,19 +21,14 @@ export const PATHWAY: readonly TeamCategory[] = ['u15', 'u17', 'u19', 'reserve',
 /** Age limits of the youth categories. */
 const MAX_AGE: Partial<Record<TeamCategory, number>> = { u15: 14, u17: 16, u19: 18 };
 
-/**
- * The teams of a club that form one pathway: its first team, its best reserve
- * team and its first youth teams, plus the given team itself.
- */
+/** Position on the pathway: the age group or senior level first, then the team number. */
+const rank = (t: PyramidTeam) => PATHWAY.indexOf(t.category) * 100 - t.number;
+
+/** Every team of the club of this team, from the youngest and lowest to the first team. */
 export function familyTeams(pyramid: Pick<PyramidWorld, 'teams'>, teamId: string): PyramidTeam[] {
   const own = pyramid.teams.find((t) => t.id === teamId);
   if (!own) return [];
-  const club = pyramid.teams.filter((t) => t.clubId === own.clubId);
-  return PATHWAY.flatMap((category) => {
-    if (own.category === category) return [own];
-    const best = club.filter((t) => t.category === category).sort((a, b) => a.number - b.number)[0];
-    return best ? [best] : [];
-  });
+  return pyramid.teams.filter((t) => t.clubId === own.clubId).sort((a, b) => rank(a) - rank(b));
 }
 
 /** Class of a team, or the lowest class of its ladder when it has no A-category place. */
@@ -87,6 +82,9 @@ function join(target: Club, player: Player, keepOwnPlayers: boolean): boolean {
   return true;
 }
 
+/** Age groups in order; the first team and the reserves are both senior korfball. */
+const step = (t: PyramidTeam) => ['u15', 'u17', 'u19'].indexOf(t.category) + 1 || 4;
+
 /**
  * Moves players who are too old for their youth team to the next team of the
  * club. Changes the rosters of the given squads. Returns the players who joined
@@ -104,31 +102,32 @@ export function promoteGraduates(
   const joined: Player[] = [];
   // Oldest first, so the places they leave are free for the group below.
   for (const category of ['u19', 'u17', 'u15'] as const) {
-    const team = family.find((t) => t.category === category);
-    if (!team) continue;
-    const squad = byId.get(team.id)!;
-    const leavers = squad.roster
-      .filter((p) => p.age > MAX_AGE[category]!)
-      .sort((a, b) => getOverallRating(b) - getOverallRating(a));
-    squad.roster = squad.roster.filter((p) => p.age <= MAX_AGE[category]!);
-    for (const player of leavers) {
-      // The next team up that the player is young enough for; the first team before the reserves.
-      const above = family.filter(
-        (t) => PATHWAY.indexOf(t.category) > PATHWAY.indexOf(category) && player.age <= (MAX_AGE[t.category] ?? 99),
-      );
-      if (category === 'u19') {
-        const senior = (t: PyramidTeam) => (t.id === managedTeamId ? 0 : t.category === 'first' ? 1 : 2);
-        above.sort((a, b) => senior(a) - senior(b));
-      }
-      for (const next of above) {
-        const youth = MAX_AGE[next.category] !== undefined;
-        const moved = {
-          ...player,
-          contractEnd: youth ? nextSeason + 10 : nextSeason + TUNING.contracts.renewalYears - 1,
-        };
-        if (!join(byId.get(next.id)!, moved, next.id === managedTeamId)) continue;
-        if (next.id === managedTeamId) joined.push(moved);
-        break;
+    for (const team of family.filter((t) => t.category === category).reverse()) {
+      const squad = byId.get(team.id)!;
+      const leavers = squad.roster
+        .filter((p) => p.age > MAX_AGE[category]!)
+        .sort((a, b) => getOverallRating(b) - getOverallRating(a));
+      squad.roster = squad.roster.filter((p) => p.age <= MAX_AGE[category]!);
+      for (const player of leavers) {
+        // The next age group up that the player is young enough for, best team first.
+        const above = family
+          .filter(
+            (t) =>
+              PATHWAY.indexOf(t.category) > PATHWAY.indexOf(category) && player.age <= (MAX_AGE[t.category] ?? 99),
+          )
+          .sort((a, b) => step(a) - step(b) || a.number - b.number);
+        // A coach of a senior team gets the first pick of the U19 leavers.
+        if (category === 'u19') above.sort((a, b) => Number(b.id === managedTeamId) - Number(a.id === managedTeamId));
+        for (const next of above) {
+          const youth = MAX_AGE[next.category] !== undefined;
+          const moved = {
+            ...player,
+            contractEnd: youth ? nextSeason + 10 : nextSeason + TUNING.contracts.renewalYears - 1,
+          };
+          if (!join(byId.get(next.id)!, moved, next.id === managedTeamId)) continue;
+          if (next.id === managedTeamId) joined.push(moved);
+          break;
+        }
       }
     }
   }
@@ -206,7 +205,7 @@ export function callUpSources(world: LeagueWorld, managedTeamId: string): Club[]
   const own = family.find((t) => t.id === managedTeamId);
   if (!own) return [];
   return family
-    .filter((t) => PATHWAY.indexOf(t.category) < PATHWAY.indexOf(own.category))
+    .filter((t) => rank(t) < rank(own))
     .flatMap((t) => world.affiliates?.find((c) => c.id === t.id) ?? []);
 }
 
