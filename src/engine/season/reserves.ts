@@ -3,6 +3,7 @@ import type { SeededRng } from '../rng';
 import { TUNING } from '../tuning';
 import type { Club, Player, PlayerAttributes } from '../types';
 import { academyLevel } from './academy';
+import { staffRating } from './staff';
 import { partTier } from './venue';
 
 export interface ReserveReport {
@@ -29,7 +30,9 @@ export function playReserveRound(club: Club, playedIds: ReadonlySet<string>, rng
   const average = squad.reduce((sum, p) => sum + getOverallRating(p), 0) / squad.length;
   const goalsFor = Math.max(4, Math.round(rng.int(10, 18) + (average - 55) / 4));
   const goalsAgainst = rng.int(10, 18);
-  const coaching = 1 + 0.1 * (academyLevel(club) - 1) + 0.1 * partTier(club, 'extraFields');
+  // The youth trainer adds up to 20% at a rating of 100.
+  const coaching =
+    1 + 0.1 * (academyLevel(club) - 1) + 0.1 * partTier(club, 'extraFields') + staffRating(club, 'youth_trainer') / 500;
   const gains: ReserveReport['gains'] = [];
   for (const p of squad) {
     if (!isReserveProspect(p) || getOverallRating(p) >= p.potential) continue;
