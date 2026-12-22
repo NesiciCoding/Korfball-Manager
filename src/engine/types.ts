@@ -93,6 +93,14 @@ export interface Player {
   traits?: PlayerTrait[];
 }
 
+export interface YouthProspect {
+  player: Player;
+  /** Low end of the scouted potential range. */
+  potentialMin: number;
+  /** High end of the scouted potential range. */
+  potentialMax: number;
+}
+
 export interface ClubIdentity {
   primaryColor: string;
   secondaryColor: string;
@@ -116,6 +124,8 @@ export interface Club {
   /** Club funds in thousands of euros (used for transfers). */
   budget?: number;
   /** Current weekly training focus. */
+  /** Academy level (1-5). Higher levels cost money each season and improve youth intake. */
+  academyLevel?: number;
   trainingFocus?: TrainingFocus;
   /** Facility level (1-5). Higher levels add home match income. */
   facilityLevel?: number;

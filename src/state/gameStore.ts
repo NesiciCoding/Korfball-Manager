@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import {
+  academyLevel,
+  academyUpgradeCost,
   activeBoardPromiseCount,
   addPlayerToClub,
   advancePlayoffsToFinal,
@@ -38,6 +40,7 @@ import {
   generateLeagueWorld,
   generatePlayoffBracket,
   generateTransferMarket,
+  generateYouthProspects,
   getBoardCupTarget,
   getBoardTarget,
   getContinentalCupCompetition,
@@ -59,6 +62,7 @@ import {
   payContinentalRoundPrizes,
   payCupPrize,
   payCupRoundPrizes,
+  playYouthMatch as enginePlayYouthMatch,
   playerValue,
   progressContinentalCup,
   progressCup,
@@ -118,6 +122,7 @@ export type NavTab =
   | 'match'
   | 'transfers'
   | 'finances'
+  | 'academy'
   | 'league'
   | 'history'
   | 'help'
@@ -310,6 +315,14 @@ interface GameStoreState {
   sellPlayer: (playerId: string) => Promise<{ ok: boolean; message: string }>;
   /** Upgrades the club facility one level and pays the cost from the budget. */
   upgradeFacility: () => Promise<{ ok: boolean; message: string }>;
+  /** Upgrades the youth academy one level and pays the cost from the budget. */
+  upgradeAcademy: () => Promise<{ ok: boolean; message: string }>;
+  /** Scouts a new group of youth prospects for the season. */
+  scoutYouthProspects: () => Promise<{ ok: boolean; message: string }>;
+  /** Signs one scouted youth prospect into the first-team squad. */
+  signYouthProspect: (prospectId: string) => Promise<{ ok: boolean; message: string }>;
+  /** Plays a youth match for the U23 players without using a first-team round. */
+  playYouthMatch: () => Promise<{ ok: boolean; message: string }>;
   /** Asks the board for funding; the board can accept, attach a condition or decline. */
   requestBoardSupport: (kind: BoardRequestKind) => Promise<{ ok: boolean; message: string }>;
   /** Makes a promise to the board or fans for the current season. */
@@ -400,6 +413,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       budget: startingBudgetForTier(c.tier, difficulty),
       ticketPriceId: 'standard' as const,
       sponsorDeals: [],
+      academyLevel: 1,
     }));
     const chosenClub = world.clubs.find((c) => c.id === clubId) ?? world.clubs[0]!;
     const id = `save-${Date.now()}`;
@@ -429,6 +443,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       boardPromises: [],
       boardRequestsSeason: 1,
       boardRequestsUsed: 0,
+      youthProspects: [],
+      youthScoutSeason: undefined,
+      youthLastMatchKey: undefined,
     };
     await putSaveGame(save);
     const saveSlots = await listSaveSlots();
@@ -720,6 +737,150 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return { ok: true, message };
   },
 
+  upgradeAcademy: async () => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const cost = academyUpgradeCost(club);
+    if (cost === null) {
+      return { ok: false, message: `Academy is already at level ${TUNING.academy.maxLevel}.` };
+    }
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    if (budget < cost) {
+      return { ok: false, message: `Not enough budget. Need €${cost}k, have €${budget}k.` };
+    }
+    const nextLevel = academyLevel(club) + 1;
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id
+            ? { ...c, academyLevel: nextLevel, budget: roundMoney(budget - cost) }
+            : c,
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Academy upgraded to level ${nextLevel} for €${cost}k. Youth intake is now larger and better, with a higher season cost.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  scoutYouthProspects: async () => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const season = save.world.seasonNumber;
+    if (save.youthScoutSeason === season) {
+      const message = 'You already scouted youth prospects this season.';
+      set({ statusMessage: message });
+      return { ok: false, message };
+    }
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    const cost = TUNING.academy.scoutCost;
+    if (budget < cost) {
+      return { ok: false, message: `Not enough budget. Scouting costs €${cost}k, have €${budget}k.` };
+    }
+    const prospects = generateYouthProspects(club, save.world.seed, season);
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id ? { ...c, budget: roundMoney(budget - cost) } : c,
+        ),
+      },
+      youthProspects: prospects,
+      youthScoutSeason: season,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Scouting report ready: ${prospects.length} young prospects for €${cost}k.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  signYouthProspect: async (prospectId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const prospect = (save.youthProspects ?? []).find((p) => p.player.id === prospectId);
+    if (!prospect) return { ok: false, message: 'That prospect is no longer available.' };
+    const sameGender = club.roster.filter((p) => p.gender === prospect.player.gender).length;
+    if (sameGender >= MAX_SQUAD_PER_GENDER) {
+      return { ok: false, message: `Squad limit reached (max ${MAX_SQUAD_PER_GENDER} per gender).` };
+    }
+    const signedPlayer = {
+      ...structuredClone(prospect.player),
+      fitness: 100,
+      injuryMatches: 0,
+      contractEnd: save.world.seasonNumber + TUNING.contracts.renewalYears - 1,
+    };
+    const nextRoster = [...club.roster, signedPlayer];
+    let nextTactics = club.defaultTactics;
+    try {
+      nextTactics = buildDefaultTactics(nextRoster);
+    } catch {
+      return { ok: false, message: 'Could not build valid tactics for the new squad.' };
+    }
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id ? { ...c, roster: nextRoster, defaultTactics: nextTactics } : c,
+        ),
+      },
+      youthProspects: (save.youthProspects ?? []).filter((p) => p.player.id !== prospectId),
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Signed youth prospect ${signedPlayer.firstName} ${signedPlayer.lastName} to the senior squad.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  playYouthMatch: async () => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const season = save.world.seasonNumber;
+    const key = `${season}:${save.currentRound}`;
+    if (save.youthLastMatchKey === key) {
+      const message = 'The youth team already played this round.';
+      set({ statusMessage: message });
+      return { ok: false, message };
+    }
+    const clubCopy = structuredClone(club);
+    const rng = new SeededRng(
+      (save.world.seed ^ (season * 104729) ^ (save.currentRound * 7919) ^ 0xacad3) >>> 0,
+    );
+    const outcome = enginePlayYouthMatch(clubCopy, rng, season, save.currentRound);
+    if (!outcome.ok) {
+      set({ statusMessage: outcome.message });
+      return { ok: false, message: outcome.message };
+    }
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) => (c.id === club.id ? clubCopy : c)),
+      },
+      youthLastMatchKey: key,
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Youth match: ${outcome.goalsFor}-${outcome.goalsAgainst} (${outcome.result}). ${outcome.playersUsed} U${TUNING.academy.youthMatchMaxAge} players played, ${outcome.gains.length} attribute gain${outcome.gains.length === 1 ? '' : 's'}.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
   requestBoardSupport: async (kind) => {
     const save = get().activeSave;
     if (!save) return { ok: false, message: 'No active save.' };
@@ -874,6 +1035,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       boardRequestsUsed: 0,
       boardRequestsSeason: save.world.seasonNumber,
       boardPromises: (save.boardPromises ?? []).filter((p) => p.status !== 'active'),
+      youthProspects: [],
+      youthScoutSeason: undefined,
+      youthLastMatchKey: undefined,
       updatedAt: new Date().toISOString(),
     };
     await putSaveGame(updatedSave);
@@ -903,6 +1067,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       boardRequestsUsed: 0,
       boardRequestsSeason: save.world.seasonNumber,
       boardPromises: (save.boardPromises ?? []).filter((p) => p.status !== 'active'),
+      youthProspects: [],
+      youthScoutSeason: undefined,
+      youthLastMatchKey: undefined,
       updatedAt: new Date().toISOString(),
     };
     await putSaveGame(updatedSave);
@@ -993,6 +1160,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       seasonStartAttributes: nextManagedClub ? snapshotAttributes(nextManagedClub) : {},
       boardRequestsUsed: 0,
       boardRequestsSeason: nextWorld.seasonNumber,
+      youthProspects: [],
+      youthScoutSeason: undefined,
+      youthLastMatchKey: undefined,
       roundReview: undefined,
       updatedAt: new Date().toISOString(),
     };
