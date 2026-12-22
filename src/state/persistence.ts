@@ -15,6 +15,7 @@ import type {
   TeamMatchStats,
   TrainingGain,
   TransferListing,
+  YouthProspect,
 } from '../engine';
 import {
   buildDefaultTactics,
@@ -40,7 +41,7 @@ import {
   selectContinentalParticipants,
 } from '../engine';
 
-export const SAVE_VERSION = 13;
+export const SAVE_VERSION = 14;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -200,6 +201,12 @@ export interface SaveGameData {
   boardRequestsSeason?: number;
   /** Requests used in the current season. */
   boardRequestsUsed?: number;
+  /** Scouted youth prospects available to sign. */
+  youthProspects?: YouthProspect[];
+  /** Season in which the manager last scouted youth prospects. */
+  youthScoutSeason?: number;
+  /** Key `<season>:<round>` of the last youth match played. */
+  youthLastMatchKey?: string;
 }
 
 export interface SaveSlotMeta {
@@ -347,6 +354,7 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     culture: club.culture ?? CLUB_TEMPLATES.find((t) => t.name === club.name)?.culture,
     ticketPriceId: club.ticketPriceId ?? 'standard',
     sponsorDeals: club.sponsorDeals ?? [],
+    academyLevel: club.academyLevel ?? 1,
     roster: club.roster.map((player, playerIdx) => ({
       ...player,
       contractEnd:
@@ -489,6 +497,9 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     boardRequestsUsed:
       save.boardRequestsUsed ??
       (save.boardRequests ?? []).filter((r) => r.seasonNumber === world.seasonNumber).length,
+    youthProspects: save.youthProspects ?? [],
+    youthScoutSeason: save.youthScoutSeason,
+    youthLastMatchKey: save.youthLastMatchKey,
     world,
   };
   if (!migrated.transferMarket || migrated.transferMarket.length === 0) {
@@ -606,6 +617,9 @@ export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameD
       boardPromises: parsed.boardPromises,
       boardRequestsSeason: parsed.boardRequestsSeason,
       boardRequestsUsed: parsed.boardRequestsUsed,
+      youthProspects: parsed.youthProspects,
+      youthScoutSeason: parsed.youthScoutSeason,
+      youthLastMatchKey: parsed.youthLastMatchKey,
     });
     return { ok: true, data: normalized };
   } catch (err) {

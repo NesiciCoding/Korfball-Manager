@@ -3,6 +3,12 @@ import { clamp, SeededRng } from '../rng';
 import { getOverallRating, validateTeamTactics } from '../match/tactics';
 import { buildDefaultTactics } from './aiManager';
 import {
+  academyIntakeBonus,
+  academyLevel,
+  academyQualityBoost,
+  academySeasonCost,
+} from './academy';
+import {
   injuryRiskMultiplier,
   leaderMoraleBonus,
   leaderWageMultiplier,
@@ -1136,11 +1142,13 @@ export function advanceWorldToNextSeason(
       }
     }
 
+    const acadLevel = academyLevel(club);
     let budget = roundMoney(
       (club.budget ?? defaultBudgetForTier(club.tier)) +
         e.defaultPrize +
         e.seasonBonus +
-        (relegated.has(club.id) ? e.relegationPayment : 0),
+        (relegated.has(club.id) ? e.relegationPayment : 0) -
+        academySeasonCost(acadLevel),
     );
     let level = facilityLevel(club);
     // AI clubs spend spare money on their facility. The managed club upgrades its own.
@@ -1160,13 +1168,16 @@ export function advanceWorldToNextSeason(
     };
     // Youth intake: every club gets young players each season. A better facility
     // gives a second player and raises their quality.
-    const intakeCount = level >= e.youthIntakeFacilityTwoFromLevel ? 2 : 1;
-    const qualityBoost =
+    // At academy level 1 the current annual intake is unchanged.
+    const intakeCount =
+      (level >= e.youthIntakeFacilityTwoFromLevel ? 2 : 1) + academyIntakeBonus(acadLevel);
+    const facilityQuality =
       level >= e.youthIntakeQualityUpFromLevel
         ? 1
         : level < e.youthIntakeQualityDownBelowLevel
           ? -1
           : 0;
+    const qualityBoost = facilityQuality + academyQualityBoost(acadLevel);
     for (let i = 0; i < intakeCount; i++) {
       const gender: Gender = rng.chance(0.5) ? 'F' : 'M';
       const role = rng.pick(intakeRoles);

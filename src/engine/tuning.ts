@@ -158,6 +158,24 @@ export const TUNING = {
     seasonAgeFactorVeteran: 0.45,
     retireAge: 36,
   },
+  academy: {
+    maxLevel: 5,
+    /** Season cost per level above 1 (thousands of euros). */
+    seasonCostPerLevel: 1.5,
+    /** Cost to upgrade from level N to N+1 (thousands of euros). */
+    upgradeCosts: { 1: 15, 2: 25, 3: 40, 4: 60 } as Record<number, number>,
+    /** Cost of one scouting run (thousands of euros). */
+    scoutCost: 1,
+    /** Number of candidates in a scouting report. */
+    scoutProspects: 3,
+    /** Potential error range (+/-) by academy level (index 0 = level 1). */
+    scoutUncertaintyByLevel: [12, 9, 6, 4, 2],
+    youthMatchMaxAge: 23,
+    youthMatchMinPlayers: 4,
+    /** Chance per eligible player of an attribute gain from a youth match. */
+    youthMatchTrainChance: 0.3,
+    youthMatchLevelBonus: 0.06,
+  },
   traits: {
     /** Chance a player gets a second trait. */
     secondTraitChance: 0.35,
