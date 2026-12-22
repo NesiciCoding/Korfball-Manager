@@ -25,9 +25,10 @@ import {
   getBoardCupTarget,
   getContinentalCupCompetition,
   getCupCompetition,
-  getLeagueCompetitions,
+  leagueChampion,
+  seasonDecided,
+  tiesFor,
   getLeagueForClub,
-  getLeagueSchedule,
   getOverallRating,
   isBoardWarning,
   listAllFixtures,
@@ -49,7 +50,6 @@ export function DashboardView() {
   const setActiveTab = useGameStore((s) => s.setActiveTab);
   const getScoutReport = useGameStore((s) => s.getScoutReport);
   const startNextSeason = useGameStore((s) => s.startNextSeason);
-  const takeJobAtClub = useGameStore((s) => s.takeJobAtClub);
   const acceptJobOffer = useGameStore((s) => s.acceptJobOffer);
   const dismissJobOffers = useGameStore((s) => s.dismissJobOffers);
   const getBoardTargetPosition = useGameStore((s) => s.getBoardTargetPosition);
@@ -60,8 +60,6 @@ export function DashboardView() {
 
   const club = getManagedClub();
   if (!activeSave || !club) return null;
-
-  const schedule = getLeagueSchedule(activeSave.world);
   const standings = getStandings();
   const clubMap = new Map(
     [...activeSave.world.clubs, ...(activeSave.world.internationalClubs ?? [])].map((c) => [c.id, c]),
@@ -83,14 +81,11 @@ export function DashboardView() {
     ? activeSave.world.clubs.find((c) => c.name === scout.opponentName)
     : undefined;
   const weakSpots = scoutedOpponent ? scoutedWeakSpots(club, scoutedOpponent) : [];
-  const championId = schedule.playoffs?.championClubId;
-  // Lower divisions end with the final table; the top division ends with the Grand Final.
-  const divisionDecided =
-    managedLeague.division === 1
-      ? Boolean(championId)
-      : managedLeague.schedule.fixtures.every((f) => f.played);
-  const divisionWinnerId = managedLeague.division === 1 ? championId : standings[0]?.clubId;
-  const seasonComplete = divisionDecided && !nextFixture;
+  const hasPlayoffs = tiesFor(managedLeague.classId).length > 0;
+  const divisionWinnerId = seasonDecided(activeSave.world)
+    ? leagueChampion(activeSave.world, managedLeague)
+    : undefined;
+  const seasonComplete = seasonDecided(activeSave.world) && !nextFixture;
   const targetPosition = getBoardTargetPosition();
   const targetLabel = boardTargetLabel(targetPosition);
   const cupTargetRound = activeSave.boardCupTargetRound ?? getBoardCupTarget(club);
@@ -128,21 +123,7 @@ export function DashboardView() {
     );
   const cupPromiseTarget = Math.min(cupComp?.cup.totalRounds ?? 5, cupTargetRound + 1);
   const managerRecord = activeSave.managerCareer ?? createManagerCareer(club.tier);
-  const jobOffers = sacked ? [] : activeSave.jobOffers ?? [];
-  const leagueComps = getLeagueCompetitions(activeSave.world);
-  const divisionName = (division: number) =>
-    leagueComps.find((c) => c.division === division)?.name ?? `Division ${division}`;
-  // After a sacking the manager can take over a club in a lower division or with a lower tier.
-  const jobOptions = sacked
-    ? activeSave.world.clubs
-        .filter(
-          (c) =>
-            c.id !== club.id &&
-            (c.division > club.division || (c.division === club.division && c.tier < club.tier)),
-        )
-        .sort((a, b) => a.division - b.division || a.tier - b.tier || a.name.localeCompare(b.name))
-    : [];
-
+  const jobOffers = activeSave.jobOffers ?? [];
   const nextOpp = nextFixture
     ? findClubById(activeSave.world, nextFixture.homeClubId === club.id ? nextFixture.awayClubId : nextFixture.homeClubId)
     : undefined;
@@ -453,7 +434,7 @@ export function DashboardView() {
         </section>
       )}
 
-      {/* Sacked by the board: pick a lower club for a fresh start */}
+      {/* Sacked by the board: offers from lower levels follow below */}
       {sacked && (
         <section
           className="km-card rounded-lg border"
@@ -464,21 +445,9 @@ export function DashboardView() {
             You were sacked
           </h2>
           <p className="mt-1 text-xs">
-            The board lost patience after {club.name} missed its targets. Pick a lower club for a fresh start.
+            The board lost patience after {club.name} missed its targets. Accept one of the job offers below to
+            start again at a lower level.
           </p>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {jobOptions.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => void takeJobAtClub(c.id)}
-                className="rounded border px-2.5 py-1 text-[11px] font-bold"
-                style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-surface)' }}
-              >
-                Take over {c.name} ({divisionName(c.division)}, Tier {c.tier})
-              </button>
-            ))}
-          </div>
         </section>
       )}
 
@@ -544,7 +513,9 @@ export function DashboardView() {
             Job Offers
           </h2>
           <p className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-            A bigger club wants you for next season. Accept to move, or stay with {club.name}.
+            {sacked
+              ? 'These teams want you for next season.'
+              : `A team at a higher level wants you for next season. Accept to move, or stay with ${club.name}.`}
           </p>
           <div className="mt-2 space-y-1.5">
             {jobOffers.map((offer) => (
@@ -556,7 +527,7 @@ export function DashboardView() {
                 <div>
                   <span className="font-bold">{offer.clubName}</span>
                   <span className="ml-1.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-                    {divisionName(offer.division)} · Tier {offer.tier}
+                    {offer.className} · Tier {offer.tier}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -568,14 +539,16 @@ export function DashboardView() {
                   >
                     Accept job
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void dismissJobOffers()}
-                    className="rounded border px-2.5 py-1 text-[11px] font-bold"
-                    style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
-                  >
-                    Stay at {club.name}
-                  </button>
+                  {!sacked && (
+                    <button
+                      type="button"
+                      onClick={() => void dismissJobOffers()}
+                      className="rounded border px-2.5 py-1 text-[11px] font-bold"
+                      style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
+                    >
+                      Stay at {club.name}
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -865,7 +838,7 @@ export function DashboardView() {
               <div className="mt-3 space-y-2">
                 <div className="text-sm font-semibold">
                   {divisionWinnerId
-                    ? `${managedLeague.division === 1 ? 'Champion' : 'Division winner'}: ${clubMap.get(divisionWinnerId)?.name ?? 'Unknown'}`
+                    ? `Champion: ${clubMap.get(divisionWinnerId)?.name ?? 'Unknown'}`
                     : 'All fixtures completed.'}
                 </div>
                 {seasonComplete && reviewEntry && reviewEntry.boardTargetPosition !== undefined && (
@@ -1112,9 +1085,7 @@ export function DashboardView() {
           >
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
-                {managedLeague.division === 1
-                  ? 'League Table (Top 4 → Playoffs)'
-                  : `League Table (Top ${TUNING.competition.promotionSpots} → Promotion)`}
+                {hasPlayoffs ? `${managedLeague.name} (with play-offs)` : managedLeague.name}
               </h2>
               <button
                 type="button"

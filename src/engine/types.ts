@@ -1,3 +1,6 @@
+import type { ClassId } from './season/pyramid/structure';
+import type { TieSpec } from './season/pyramid/playoffs';
+import type { PyramidTeam } from './season/pyramid/transitions';
 import type { NameCultureId } from './generator/names/types';
 
 export type Gender = 'F' | 'M';
@@ -229,8 +232,13 @@ export interface Club {
   identity: ClubIdentity;
   /** Club strength tier used by worldGen (1 = underdog .. 5 = title contender). */
   tier: number;
-  /** Division the club plays in this season (1 = top division, 2 = second division). */
+  /**
+   * Level of the team for money matters: 1 = Korfbal League, 2 = Korfbal League 2,
+   * up to 7 = 3e klasse, and 8 = reserve and youth teams.
+   */
   division: number;
+  /** Pyramid class the team plays in this season (not set for international guests). */
+  classId?: ClassId;
   roster: Player[];
   defaultTactics: TeamTactics;
   /** Club funds in thousands of euros (used for transfers). */
@@ -584,18 +592,11 @@ export interface StandingRow {
   form: Array<'W' | 'D' | 'L'>;
 }
 
-export interface PlayoffBracket {
-  semi1: Fixture;
-  semi2: Fixture;
-  final?: Fixture;
-  championClubId?: string;
-}
 
 export interface SeasonSchedule {
   seasonNumber: number;
   totalRegularRounds: number;
   fixtures: Fixture[];
-  playoffs?: PlayoffBracket;
 }
 
 export type CompetitionKind = 'league' | 'cup';
@@ -608,8 +609,11 @@ export interface LeagueCompetition {
   id: string;
   name: string;
   kind: 'league';
-  /** Division level: 1 = top division, 2 = second division. */
+  /** Money level of the class, see Club.division. */
   division: number;
+  /** Pyramid class and poule index of this competition. */
+  classId: ClassId;
+  poule: number;
   seasonNumber: number;
   schedule: SeasonSchedule;
 }
@@ -682,12 +686,22 @@ export interface SuperCupCompetition {
  * higher division (home) and the highest club below the automatic promotion
  * spots of the lower division (away). The away club goes up when it wins.
  */
-export interface PromotionPlayoffCompetition {
+export interface PlayoffTie {
+  spec: TieSpec;
+  highId?: string;
+  lowId?: string;
+  /** Matches of the series, added one at a time. */
+  fixtures: Fixture[];
+  winnerId?: string;
+}
+
+/** Title and promotion play-offs of the managed team's class. */
+export interface PlayoffsCompetition {
   id: string;
   name: string;
-  kind: 'promotion_playoff';
+  kind: 'playoffs';
   seasonNumber: number;
-  fixture: Fixture;
+  ties: PlayoffTie[];
 }
 
 /** One competition in the world (league, cup, continental cup, super cup or promotion play-off). */
@@ -696,7 +710,7 @@ export type Competition =
   | CupCompetition
   | ContinentalCupCompetition
   | SuperCupCompetition
-  | PromotionPlayoffCompetition;
+  | PlayoffsCompetition;
 
 export interface LeagueWorld {
   name: string;
@@ -706,6 +720,15 @@ export interface LeagueWorld {
   /** Guest clubs from other countries that play in the Continental Cup. */
   internationalClubs?: Club[];
   competitions: Competition[];
+  /** Every team of the indoor pyramid. Only the teams in `clubs` have a squad. */
+  pyramid: PyramidWorld;
+}
+
+export interface PyramidWorld {
+  season: number;
+  teams: PyramidTeam[];
+  /** Team ids per class and poule. */
+  poules: Record<ClassId, string[][]>;
 }
 
 export interface SeasonAward {

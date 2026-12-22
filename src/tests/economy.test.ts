@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  advancePlayoffsToFinal,
   advanceWorldToNextSeason,
   applyPostMatchConditions,
   applyRoundEconomy,
@@ -8,10 +7,8 @@ import {
   computeStandings,
   ensureClubAvailable,
   generateLeagueWorld,
-  generatePlayoffBracket,
   getCupCompetition,
   getLeagueCompetitions,
-  leagueFixturePrefix,
   payCupPrize,
   payCupRoundPrizes,
   progressCup,
@@ -21,6 +18,7 @@ import {
   TUNING,
 } from '../engine';
 import type { Fixture, LeagueWorld } from '../engine';
+import { playPlayoffs } from './playSeason';
 
 function fixtureSeed(worldSeed: number, f: Fixture): number {
   let hash = worldSeed ^ 0x9e3779b9;
@@ -28,14 +26,12 @@ function fixtureSeed(worldSeed: number, f: Fixture): number {
   return (hash >>> 0) || 12345;
 }
 
-const sumValues = (values: Map<string, number>) => [...values.values()].reduce((sum, v) => sum + v, 0);
 
 /** Runs full seasons in both divisions (league, playoffs, prize money, rollover) and returns economy facts. */
 async function runSeasons(seed: number, totalSeasons = 5) {
   let world: LeagueWorld = generateLeagueWorld(seed);
   world.clubs = world.clubs.map((c) => ({ ...c, budget: startingBudgetForTier(c.tier, 'normal') }));
   const rng = new SeededRng((seed ^ 0x51f15e) >>> 0);
-  const startTotal = world.clubs.reduce((sum, c) => sum + (c.budget ?? 0), 0);
 
   type DivisionGrowth = { avgPct: Record<number, number>; avgAbs: Record<number, number> };
   const seasonNets: number[] = [];
@@ -60,6 +56,8 @@ async function runSeasons(seed: number, totalSeasons = 5) {
       2: { pct: [], abs: [] },
     };
     for (const c of world.clubs) {
+      // Newcomers to the group have no starting budget to compare with.
+      if (!startBud.has(c.id)) continue;
       const d = startDiv.get(c.id) ?? 1;
       const before = startBud.get(c.id) ?? 0;
       // Facility upgrades are investments, not losses.
@@ -84,7 +82,6 @@ async function runSeasons(seed: number, totalSeasons = 5) {
 
   for (let s = 1; s <= totalSeasons; s++) {
     const leagueComps = getLeagueCompetitions(world);
-    const seasonStartTotal = world.clubs.reduce((sum, c) => sum + (c.budget ?? 0), 0);
     const seasonMin = { value: Number.POSITIVE_INFINITY };
     const startBudget = new Map(world.clubs.map((c) => [c.id, c.budget ?? 0]));
     const startDivision = new Map(world.clubs.map((c) => [c.id, c.division]));
@@ -144,24 +141,7 @@ async function runSeasons(seed: number, totalSeasons = 5) {
       expect(finishedCup.cup.winnerPrizePaid).toBe(true);
     }
 
-    // Top-4 playoffs in the top division only: semi-finals in one round, final in one round.
-    // Lower divisions have no playoffs: the table winner is the champion.
-    const topComp = leagueComps.find((c) => c.division === 1)!;
-    const topIds = world.clubs.filter((c) => c.division === topComp.division).map((c) => c.id);
-    const topStandings = computeStandings(topIds, topComp.schedule.fixtures);
-    const bracket = generatePlayoffBracket(
-      topStandings,
-      s,
-      topComp.schedule.totalRegularRounds + 1,
-      leagueFixturePrefix(topComp.division),
-    );
-    playRound([playFixture(bracket.semi1, false), playFixture(bracket.semi2, false)]);
-    const finalBracket = advancePlayoffsToFinal(bracket, topComp.schedule.totalRegularRounds + 2);
-    const final = finalBracket.final!;
-    const finalRes = playFixture(final, false);
-    finalBracket.championClubId = finalRes.homeGoals > finalRes.awayGoals ? final.homeClubId : final.awayClubId;
-    topComp.schedule.playoffs = finalBracket;
-    playRound([finalRes]);
+    playPlayoffs(world, (f) => playRound([playFixture(f, false)]));
 
     // Prize money by final league position in every division.
     for (const comp of leagueComps) {
@@ -197,8 +177,13 @@ async function runSeasons(seed: number, totalSeasons = 5) {
       facilitySpentByClub.set(c.id, spent);
       facilitySpentByClubTotal.set(c.id, (facilitySpentByClubTotal.get(c.id) ?? 0) + spent);
     }
-    const seasonEndTotal = world.clubs.reduce((sum, c) => sum + (c.budget ?? 0), 0);
-    seasonNets.push(seasonEndTotal - seasonStartTotal + sumValues(facilitySpentByClub));
+    // Only clubs that stay in the group show whether money is leaking.
+    const stayed = world.clubs.filter((c) => startBudget.has(c.id));
+    const stayedNet = stayed.reduce(
+      (sum, c) => sum + (c.budget ?? 0) - startBudget.get(c.id)! + (facilitySpentByClub.get(c.id) ?? 0),
+      0,
+    );
+    seasonNets.push(stayedNet);
     seasonGrowth.push({ season: s, ...growthByDivision(startDivision, startBudget, facilitySpentByClub) });
     // Each division should also stay near break-even on its own (including the season baseline).
     for (const comp of leagueComps) {
@@ -212,7 +197,8 @@ async function runSeasons(seed: number, totalSeasons = 5) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
-  const endTotal = world.clubs.reduce((sum, c) => sum + (c.budget ?? 0), 0);
+  const stayedToTheEnd = world.clubs.filter((c) => initialBudget.has(c.id));
+  const endTotal = stayedToTheEnd.reduce((sum, c) => sum + (c.budget ?? 0), 0);
   const upgradedFacilities = world.clubs.filter((c) => (c.facilityLevel ?? 1) > 1).length;
   return {
     seasonNets,
@@ -222,9 +208,9 @@ async function runSeasons(seed: number, totalSeasons = 5) {
     worstDivisionNet,
     lowestBudget,
     lowestClubBudgetAtSeasonEnd,
-    startTotal,
+    startTotal: stayedToTheEnd.reduce((sum, c) => sum + initialBudget.get(c.id)!, 0),
     endTotal,
-    facilitySpentTotal: sumValues(facilitySpentByClubTotal),
+    facilitySpentTotal: stayedToTheEnd.reduce((sum, c) => sum + (facilitySpentByClubTotal.get(c.id) ?? 0), 0),
     upgradedFacilities,
   };
 }

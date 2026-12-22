@@ -16,7 +16,7 @@ import {
   youthMatchEligiblePlayers,
 } from '../engine';
 import type { Club, LeagueWorld, PlayerAttributes } from '../engine';
-import { migrateSave, SAVE_VERSION } from '../state/persistence';
+import { SAVE_VERSION } from '../state/persistence';
 import type { SaveGameData } from '../state/persistence';
 import { useGameStore } from '../state/gameStore';
 
@@ -248,20 +248,4 @@ describe('Youth academy, scouting and youth matches', () => {
     expect(nextRound.ok).toBe(true);
   });
 
-  it('migrates old saves with academy level 1 and empty prospect data', () => {
-    const world = generateLeagueWorld(606);
-    const club = world.clubs[0]!;
-    const save = makeSave(world, club);
-    for (const c of save.world.clubs) delete c.academyLevel;
-    delete save.youthProspects;
-    delete save.youthScoutSeason;
-    delete save.youthLastMatchKey;
-    save.version = 13;
-    const migrated = migrateSave(save);
-    expect(migrated.version).toBe(SAVE_VERSION);
-    for (const c of migrated.world.clubs) expect(c.academyLevel).toBe(1);
-    expect(migrated.youthProspects).toEqual([]);
-    expect(migrated.youthScoutSeason).toBeUndefined();
-    expect(migrated.youthLastMatchKey).toBeUndefined();
-  });
 });

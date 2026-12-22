@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  advancePlayoffsToFinal,
   advanceWorldToNextSeason,
   applyPostMatchConditions,
   applyRoundEconomy,
@@ -8,12 +7,10 @@ import {
   computeStandings,
   ensureClubAvailable,
   generateLeagueWorld,
-  generatePlayoffBracket,
   getCupCompetition,
   getLeagueCompetitions,
   getOverallRating,
   LEAGUE_DEFAULTS,
-  leagueFixturePrefix,
   payCupPrize,
   payCupRoundPrizes,
   progressCup,
@@ -23,6 +20,7 @@ import {
   TUNING,
 } from '../engine';
 import type { Club, Fixture, LeagueWorld } from '../engine';
+import { playPlayoffs } from './playSeason';
 
 function fixtureSeed(worldSeed: number, f: Fixture): number {
   let hash = worldSeed ^ 0x9e3779b9;
@@ -39,6 +37,7 @@ interface SeasonFacts {
   season: number;
   divisionAvg: Record<number, number>;
   retirements: number;
+  returning: number;
   youthIntake: number;
   minSquadPerGender: number;
   maxSquadPerGender: number;
@@ -89,22 +88,7 @@ async function runSoak(seed: number, totalSeasons = 10) {
       playRound(roundResults);
     }
 
-    const topComp = leagueComps.find((c) => c.division === 1)!;
-    const topIds = world.clubs.filter((c) => c.division === topComp.division).map((c) => c.id);
-    const topStandings = computeStandings(topIds, topComp.schedule.fixtures);
-    const bracket = generatePlayoffBracket(
-      topStandings,
-      s,
-      topComp.schedule.totalRegularRounds + 1,
-      leagueFixturePrefix(topComp.division),
-    );
-    playRound([playFixture(bracket.semi1, false), playFixture(bracket.semi2, false)]);
-    const finalBracket = advancePlayoffsToFinal(bracket, topComp.schedule.totalRegularRounds + 2);
-    const final = finalBracket.final!;
-    const finalRes = playFixture(final, false);
-    finalBracket.championClubId = finalRes.homeGoals > finalRes.awayGoals ? final.homeClubId : final.awayClubId;
-    topComp.schedule.playoffs = finalBracket;
-    playRound([finalRes]);
+    playPlayoffs(world, (f) => playRound([playFixture(f, false)]));
 
     for (const comp of leagueComps) {
       const ids = world.clubs.filter((c) => c.division === comp.division).map((c) => c.id);
@@ -116,6 +100,7 @@ async function runSoak(seed: number, totalSeasons = 10) {
       for (const p of club.roster) if (p.age >= TUNING.growth.retireAge) retiredEver.add(p.id);
     }
 
+    const previousClubs = new Set(world.clubs.map((c) => c.id));
     world = advanceWorldToNextSeason(world, new SeededRng((world.seed ^ (s * 7919)) >>> 0)).world;
     const nextSeason = world.seasonNumber;
 
@@ -146,6 +131,8 @@ async function runSoak(seed: number, totalSeasons = 10) {
     for (const club of world.clubs) {
       for (const p of club.roster) {
         const known =
+          // A team that just joined the group has a new squad.
+          !previousClubs.has(club.id) ||
           beforeIds.has(p.id) ||
           p.id.includes(`-youth-s${nextSeason}-`) ||
           p.id.includes(`-intake-s${nextSeason}-`) ||
@@ -153,7 +140,8 @@ async function runSoak(seed: number, totalSeasons = 10) {
         expect(known).toBe(true);
       }
     }
-    facts.push({ season: s, divisionAvg, retirements, youthIntake, minSquadPerGender, maxSquadPerGender });
+    const returning = world.clubs.filter((c) => previousClubs.has(c.id)).length;
+    facts.push({ season: s, returning, divisionAvg, retirements, youthIntake, minSquadPerGender, maxSquadPerGender });
     // Yield to the event loop between seasons so the test runner stays responsive.
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
@@ -198,7 +186,7 @@ describe('Ten-season player quality soak', () => {
 
         // Every club gets a youth intake each season.
         for (const f of facts) {
-          expect(f.youthIntake).toBeGreaterThanOrEqual(20);
+          expect(f.youthIntake).toBeGreaterThanOrEqual(f.returning);
           expect(f.youthIntake).toBeLessThanOrEqual(40);
         }
 

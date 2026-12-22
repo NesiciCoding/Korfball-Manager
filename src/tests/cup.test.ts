@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  leagueChampion,
+  getLeagueCompetitions,
   advanceCup,
   advanceWorldToNextSeason,
   applyPostMatchConditions,
@@ -9,17 +11,16 @@ import {
   generateLeagueWorld,
   getCupCompetition,
   getLeagueSchedule,
-  generatePlayoffBracket,
   listAllFixtures,
   payCupPrize,
   payCupRoundPrizes,
   progressCup,
-  computeStandings,
   SeededRng,
   simulateMatch,
   TUNING,
 } from '../engine';
 import type { ConditionReport, CupCompetition, Fixture, LeagueWorld } from '../engine';
+import { playSeason } from './playSeason';
 
 function playCupFixture(world: LeagueWorld, f: Fixture, idx: number) {
   const home = world.clubs.find((c) => c.id === f.homeClubId)!;
@@ -276,30 +277,17 @@ describe('National Cup', () => {
     let idx = 0;
     progressCup(cup, 1, 18, 18, (f) => playCupFixture(world, f, idx++));
 
-    const top = getLeagueSchedule(world);
-    const clubMap = new Map(world.clubs.map((c) => [c.id, c]));
-    const topIds = world.clubs.filter((c) => c.division === 1).map((c) => c.id);
-    top.fixtures.forEach((f, i) => {
-      const home = clubMap.get(f.homeClubId)!;
-      const away = clubMap.get(f.awayClubId)!;
-      const res = simulateMatch(home, away, { seed: 7000 + i, allowDraw: true });
-      f.played = true;
-      f.result = { homeGoals: res.homeGoals, awayGoals: res.awayGoals, wentToOvertime: res.wentToOvertime, seed: res.seed };
-    });
-    const standings = computeStandings(topIds, top.fixtures);
+    playSeason(world, 7000);
     const cupWinnerId = cup.cup.winnerClubId!;
-    const championId = standings.find((row) => row.clubId !== cupWinnerId)!.clubId;
-    top.playoffs = {
-      ...generatePlayoffBracket(standings, 1, top.totalRegularRounds + 1),
-      championClubId: championId,
-    };
+    const championId = leagueChampion(world, getLeagueCompetitions(world)[0]!)!;
 
     const { world: next } = advanceWorldToNextSeason(world, new SeededRng(99));
     const superCup = next.competitions.find((c) => c.kind === 'supercup');
     expect(superCup?.kind).toBe('supercup');
     if (superCup?.kind === 'supercup') {
+      // The champion hosts the cup winner; after a double, the cup runner-up takes the second place.
       expect(superCup.fixture.homeClubId).toBe(championId);
-      expect(superCup.fixture.awayClubId).toBe(cupWinnerId);
+      if (cupWinnerId !== championId) expect(superCup.fixture.awayClubId).toBe(cupWinnerId);
       expect(superCup.fixture.round).toBe(0);
       expect(superCup.fixture.stage).toBe('supercup');
     }

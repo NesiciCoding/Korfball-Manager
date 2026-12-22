@@ -1,7 +1,7 @@
 import type { LeagueWorld } from '../types';
 import { cupWinner } from './cup';
-import { getCupCompetition, getLeagueCompetitions, getPromotionPlayoffCompetition, getSuperCupCompetition } from './competitions';
-import { computeStandings } from './standings';
+import { getCupCompetition, getLeagueCompetitions, getLeagueForClub, getPlayoffsCompetition, getSuperCupCompetition } from './competitions';
+import { leagueTable } from './playoffsCompetition';
 
 export interface NewsItem {
   id: string;
@@ -24,7 +24,6 @@ export function buildNewsDigest(world: LeagueWorld, managedClubId: string, limit
   const clubMap = new Map(world.clubs.map((c) => [c.id, c]));
   const name = (clubId: string) => clubMap.get(clubId)?.name ?? clubId;
   const managedClub = clubMap.get(managedClubId);
-  const managedDivision = managedClub?.division ?? 1;
 
   // Super Cup result.
   const superCup = getSuperCupCompetition(world);
@@ -72,7 +71,7 @@ export function buildNewsDigest(world: LeagueWorld, managedClubId: string, limit
           upsets.push({
             round: round.round,
             roundName: round.name,
-            text: `Cup upset: ${winner.division > 1 ? 'second-division' : 'lower-division'} club ${winner.name} knocked out ${loser.name} in the ${round.name}.`,
+            text: `Cup upset: lower-division club ${winner.name} knocked out ${loser.name} in the ${round.name}.`,
           });
         }
       }
@@ -104,31 +103,23 @@ export function buildNewsDigest(world: LeagueWorld, managedClubId: string, limit
     }
   }
 
-  // Promotion play-off, once both divisions are done.
-  const playoff = getPromotionPlayoffCompetition(world);
-  if (playoff) {
-    const f = playoff.fixture;
-    if (f.played && f.result) {
-      const awayWon = f.result.awayGoals > f.result.homeGoals;
-      items.push({
-        id: `promotion-playoff-${world.seasonNumber}`,
-        kind: 'promotion',
-        text: awayWon
-          ? `Promotion play-off: ${name(f.awayClubId)} won at ${name(f.homeClubId)} (${f.result.awayGoals}–${f.result.homeGoals}) and goes up. ${name(f.homeClubId)} goes down.`
-          : `Promotion play-off: ${name(f.homeClubId)} beat ${name(f.awayClubId)} ${f.result.homeGoals}–${f.result.awayGoals} and stays up.`,
-      });
-    } else {
-      items.push({
-        id: `promotion-playoff-next-${world.seasonNumber}`,
-        kind: 'promotion',
-        text: `Promotion play-off: ${name(f.homeClubId)} vs ${name(f.awayClubId)}. The winner plays in the top division next season.`,
-      });
-    }
+  // Play-offs, once the regular season is done.
+  for (const tie of getPlayoffsCompetition(world)?.ties ?? []) {
+    const { highId, lowId, winnerId } = tie;
+    if (!highId || !lowId) continue;
+    items.push({
+      id: `playoff-${tie.spec.id}-${world.seasonNumber}`,
+      kind: 'promotion',
+      text: winnerId
+        ? `${tie.spec.label}: ${name(winnerId)} beat ${name(winnerId === highId ? lowId : highId)}.`
+        : `${tie.spec.label}: ${name(highId)} vs ${name(lowId)}.`,
+    });
   }
 
-  // Other division: latest played round and the promotion race.
+  // Other poules and divisions: latest played round and the race at the top.
+  const ownLeague = getLeagueForClub(world, managedClubId);
   for (const comp of getLeagueCompetitions(world)) {
-    if (comp.division === managedDivision) continue;
+    if (comp.id === ownLeague.id) continue;
     const playedRounds = comp.schedule.fixtures.filter((f) => f.played).map((f) => f.round);
     if (playedRounds.length === 0) continue;
     const latestRound = Math.max(...playedRounds);
@@ -138,19 +129,18 @@ export function buildNewsDigest(world: LeagueWorld, managedClubId: string, limit
         .slice(0, 3)
         .map((f) => resultText(name, f.homeClubId, f.awayClubId, f.result!.homeGoals, f.result!.awayGoals));
       items.push({
-        id: `league-${comp.division}-r${latestRound}`,
+        id: `league-${comp.id}-r${latestRound}`,
         kind: 'league',
         text: `${comp.name} round ${latestRound}: ${lines.join(', ')}${roundFixtures.length > 3 ? ', …' : ''}.`,
       });
     }
-    const ids = world.clubs.filter((c) => c.division === comp.division).map((c) => c.id);
-    const table = computeStandings(ids, comp.schedule.fixtures);
+    const table = leagueTable(comp);
     const contenders = table.slice(0, 3);
     if (contenders.length === 3 && contenders[0]!.played > 0) {
       items.push({
-        id: `race-${comp.division}`,
+        id: `race-${comp.id}`,
         kind: 'league',
-        text: `${comp.name} promotion race: ${contenders
+        text: `${comp.name} title race: ${contenders
           .map((row, idx) => `${idx + 1}. ${name(row.clubId)} ${row.points} pts`)
           .join(', ')}.`,
       });

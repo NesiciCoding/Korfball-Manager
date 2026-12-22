@@ -143,7 +143,11 @@ export function generateSponsorOffers(
           (safe ? 1 : 1.35) *
           10,
       ) / 10;
-      const divisionFactor = (club.division ?? 1) > 1 ? eco.secondDivisionFactor : 1;
+      const level = club.division ?? 1;
+      // Lower-level sponsors pay less; the factor is the League 2 one scaled by match income.
+      const incomeByLevel = TUNING.economy.incomeFactorByDivision;
+      const divisionFactor =
+        level > 1 ? (eco.secondDivisionFactor * (incomeByLevel[level] ?? 1)) / (incomeByLevel[2] ?? 1) : 1;
       let target: SponsorTarget;
       if (slotCfg.kind === 'league_position') {
         const value = Math.max(1, safe ? baseTarget : baseTarget - 1);

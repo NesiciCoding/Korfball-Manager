@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  CAREER_RANK,
   applyManagerMatch,
   applyManagerSeason,
   createManagerCareer,
@@ -94,7 +95,7 @@ describe('Manager reputation, job offers and career record', () => {
     expect(missed.leagueTitles).toBe(0);
   });
 
-  it('offers jobs only from bigger clubs when reputation is high enough', () => {
+  it('offers jobs only from higher levels when reputation is high enough', () => {
     const world = generateLeagueWorld(123);
     // A second-division underdog (lowest tier in the division).
     const current = world.clubs.filter((c) => c.division === 2).sort((a, b) => a.tier - b.tier)[0]!;
@@ -106,14 +107,12 @@ describe('Manager reputation, job offers and career record', () => {
     expect(offers.length).toBeGreaterThan(0);
     expect(offers.length).toBeLessThanOrEqual(TUNING.manager.maxJobOffers);
     for (const offer of offers) {
-      const club = world.clubs.find((c) => c.id === offer.clubId)!;
       expect(offer.clubId).not.toBe(current.id);
-      expect(club.tier).toBeGreaterThan(current.tier);
-      expect(club.division).toBeLessThanOrEqual(current.division);
+      expect(CAREER_RANK[offer.classId]).toBeGreaterThan(CAREER_RANK[current.classId!]);
       expect(offer.seasonNumber).toBe(world.seasonNumber);
     }
-    // Offers are sorted with the biggest club first.
-    expect(offers[0]!.tier).toBeGreaterThanOrEqual(offers[offers.length - 1]!.tier);
+    // Offers are sorted with the highest level first.
+    expect(CAREER_RANK[offers[0]!.classId]).toBeGreaterThanOrEqual(CAREER_RANK[offers.at(-1)!.classId]);
   });
 
   it('accepts and dismisses job offers in the game store', async () => {
@@ -144,14 +143,11 @@ describe('Manager reputation, job offers and career record', () => {
     const accepted = await useGameStore.getState().acceptJobOffer(offer.clubId);
     expect(accepted.ok).toBe(true);
     const after = useGameStore.getState().activeSave!;
-    expect(after.managedClubId).toBe(offer.clubId);
+    // The new job starts next season.
+    expect(after.pendingTeamId).toBe(offer.clubId);
+    expect(after.managedClubId).toBe(current.id);
     expect(after.jobOffers).toEqual([]);
     expect(after.sacked).toBe(false);
-    expect(after.boardConfidence).toBe(TUNING.economy.confidenceAfterNewJob);
-    const newClub = world.clubs.find((c) => c.id === offer.clubId)!;
-    expect(after.boardCupTargetRound).toBeGreaterThan(0);
-    expect(after.boardTargetPosition).toBeGreaterThan(0);
-    expect(newClub.division).toBeLessThanOrEqual(current.division);
   });
 
   it('counts matches and reputation when a managed fixture is recorded', async () => {

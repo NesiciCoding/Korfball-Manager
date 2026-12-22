@@ -1,14 +1,21 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { COACHING_STYLES, type CoachingStyleId } from '../../engine';
 import {
   boardCupTargetLabel,
   boardTargetLabel,
-  CLUB_TEMPLATES,
+  CAREER_RANK,
+  createPyramid,
+  createTeamClub,
   DIFFICULTIES,
+  economyLevel,
   getBoardTarget,
+  PYRAMID,
   startingBudgetForTier,
+  startingClubs,
+  teamName,
+  TUNING,
 } from '../../engine';
-import type { DifficultyId } from '../../engine';
+import type { ClassId, DifficultyId } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
 import type { ThemeId } from '../../state/persistence';
 import { ClubBadge } from '../components/Badges';
@@ -29,30 +36,35 @@ export function NewCareerView() {
   const deleteSave = useGameStore((s) => s.deleteSave);
   const importSaveJson = useGameStore((s) => s.importSaveJson);
 
-  // First 10 templates form Division 1, the next 10 form Division 2.
-  const allClubs = CLUB_TEMPLATES.slice(0, 20);
-  const clubsPerDivision = Math.max(1, Math.floor(allClubs.length / 2));
-  const divisionGroups = [
-    { division: 1, label: 'First Division', offset: 0 },
-    { division: 2, label: 'Second Division', offset: clubsPerDivision },
-  ]
-    .map((g) => ({ ...g, clubs: allClubs.slice(g.offset, g.offset + clubsPerDivision) }))
-    .filter((g) => g.clubs.length > 0);
   const [managerName, setManagerName] = useState('Head Coach');
-  const [selectedClubIdx, setSelectedClubIdx] = useState(4); // KV Maasland mid-table default
+  // One seed for the world, so the teams shown here are the teams of the new career.
+  const [seed] = useState(() => (Date.now() % 1_000_000) + 1);
+  const pyramid = useMemo(() => createPyramid(startingClubs(), seed), [seed]);
+  const [classId, setClassId] = useState<ClassId>('kl');
+  const [teamId, setTeamId] = useState<string | null>(null);
   const [saveName, setSaveName] = useState('');
   const [difficulty, setDifficulty] = useState<DifficultyId>('normal');
   const [coachingStyle, setCoachingStyle] = useState<CoachingStyleId>('balanced');
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const selectedClub = allClubs[selectedClubIdx] ?? allClubs[0]!;
-  const selectedDivisionLabel = selectedClubIdx < clubsPerDivision ? 'First Division' : 'Second Division';
+  const poules = pyramid.poules[classId];
+  const classTeams = poules.flat();
+  const selectedId = teamId && classTeams.includes(teamId) ? teamId : (classTeams[0] as string);
+  const teamClub = (id: string) => createTeamClub(pyramid.teams.get(id)!, classId, seed, 1);
+  const selectedClub = teamClub(selectedId);
+  const className = PYRAMID.find((c) => c.id === classId)!.name;
+  const poule = poules.find((ids) => ids.includes(selectedId))!;
+  const level = economyLevel(classId);
+  const budgetFactor = level > 2 ? (TUNING.economy.incomeFactorByDivision[level] ?? 1) : 1;
+  const budget = Math.round(startingBudgetForTier(selectedClub.tier, difficulty) * budgetFactor * 10) / 10;
+  const hasCup = classId === 'kl' || classId === 'kl2';
 
   const handleStart = async () => {
     await startNewCareer({
       managerName,
-      clubId: `club-${selectedClubIdx + 1}`,
+      clubId: selectedId,
+      seed,
       saveName,
       theme: settings.theme,
       difficulty,
@@ -126,8 +138,8 @@ export function NewCareerView() {
               Start New Career
             </h2>
             <p className="mt-0.5 text-xs" style={{ color: 'var(--km-text-muted)' }}>
-              Pick one of the 20 clubs across the First Division and the Second Division. Win the title, fight
-              against relegation, or earn promotion.
+              Pick any team in the Dutch indoor pyramid, from the Korfbal League down to U15 1e klasse. Start low
+              and work your way up with your team, or move when a better job is offered.
             </p>
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -166,62 +178,68 @@ export function NewCareerView() {
             </div>
 
             <div className="mt-4">
-              <div className="mb-2 text-xs font-semibold">Choose Starting Club</div>
-              <div className="space-y-3">
-                {divisionGroups.map((group) => (
-                  <div key={group.division}>
-                    <div
-                      className="mb-1.5 text-[11px] font-bold uppercase tracking-wider"
-                      style={{ color: 'var(--km-text-muted)' }}
+              <label className="mb-2 block text-xs font-semibold">
+                <span>Level</span>
+                <select
+                  value={classId}
+                  onChange={(e) => setClassId(e.target.value as ClassId)}
+                  className="mt-1 block w-full rounded border px-2 py-1.5 text-xs"
+                  style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)', color: 'var(--km-text)' }}
+                >
+                  {[...PYRAMID]
+                    .sort((a, b) => CAREER_RANK[b.id] - CAREER_RANK[a.id])
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <div
+                className="grid max-h-72 gap-2 overflow-y-auto p-0.5 sm:grid-cols-2"
+                role="radiogroup"
+                aria-label="Starting team"
+              >
+                {classTeams.map((id) => {
+                  const club = teamClub(id);
+                  const selected = id === selectedId;
+                  const pouleNumber = poules.findIndex((ids) => ids.includes(id)) + 1;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setTeamId(id)}
+                      className="flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition-all"
+                      style={{
+                        backgroundColor: selected ? 'var(--km-surface-hover)' : 'var(--km-surface)',
+                        borderColor: selected ? 'var(--km-accent)' : 'var(--km-border)',
+                        boxShadow: selected ? '0 0 0 1px var(--km-accent)' : 'none',
+                      }}
                     >
-                      {group.label}
-                    </div>
-                    <div
-                      className="grid gap-2 sm:grid-cols-2"
-                      role="radiogroup"
-                      aria-label={`${group.label} starting club selection`}
-                    >
-                      {group.clubs.map((club, localIdx) => {
-                        const idx = group.offset + localIdx;
-                        const selected = idx === selectedClubIdx;
-                        return (
-                          <button
-                            key={club.name}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            onClick={() => setSelectedClubIdx(idx)}
-                            className="flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition-all"
-                            style={{
-                              backgroundColor: selected ? 'var(--km-surface-hover)' : 'var(--km-surface)',
-                              borderColor: selected ? 'var(--km-accent)' : 'var(--km-border)',
-                              boxShadow: selected ? '0 0 0 1px var(--km-accent)' : 'none',
-                            }}
-                          >
-                            <ClubBadge identity={club.identity} size={32} />
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-xs font-bold">{club.name}</div>
-                              <div className="truncate text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-                                {club.identity.city} · {club.identity.arena}
-                              </div>
-                            </div>
-                            <span
-                              className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold"
-                              style={{ backgroundColor: 'var(--km-bg)', color: 'var(--km-accent)' }}
-                              aria-label={`Strength tier ${club.tier} of 5`}
-                            >
-                              Tier {club.tier}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
+                      <ClubBadge identity={club.identity} size={32} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-bold">{teamName(pyramid.teams.get(id)!)}</div>
+                        <div className="truncate text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                          {club.identity.city}
+                          {poules.length > 1 ? ` · Poule ${pouleNumber}` : ''}
+                        </div>
+                      </div>
+                      <span
+                        className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold"
+                        style={{ backgroundColor: 'var(--km-bg)', color: 'var(--km-accent)' }}
+                        aria-label={`Strength tier ${club.tier} of 5`}
+                      >
+                        Tier {club.tier}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <label className="mb-4 block text-xs">
+            <label className="my-4 block text-xs">
               <span className="font-semibold">Coaching style</span>
               <select
                 value={coachingStyle}
@@ -269,16 +287,20 @@ export function NewCareerView() {
                 })}
               </div>
               <div className="mt-1.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-                Starting budget <strong style={{ color: 'var(--km-text)' }}>€{startingBudgetForTier(selectedClub.tier, difficulty)}k</strong>
-                {' · '}Board target <strong style={{ color: 'var(--km-text)' }}>{boardTargetLabel(getBoardTarget(selectedClub, difficulty, clubsPerDivision)).toLowerCase()}</strong>
-                {' · '}Cup target <strong style={{ color: 'var(--km-text)' }}>{boardCupTargetLabel(selectedClub.tier, allClubs.length).toLowerCase()}</strong>
+                Starting budget <strong style={{ color: 'var(--km-text)' }}>€{budget}k</strong>
+                {' · '}Board target <strong style={{ color: 'var(--km-text)' }}>{boardTargetLabel(getBoardTarget(selectedClub, difficulty, poule.length)).toLowerCase()}</strong>
+                {hasCup && (
+                  <>
+                    {' · '}Cup target <strong style={{ color: 'var(--km-text)' }}>{boardCupTargetLabel(selectedClub.tier, 20).toLowerCase()}</strong>
+                  </>
+                )}
               </div>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4" style={{ borderColor: 'var(--km-border)' }}>
               <div className="text-xs" style={{ color: 'var(--km-text-muted)' }}>
-                Selected: <strong style={{ color: 'var(--km-text)' }}>{selectedClub.name}</strong> ({selectedDivisionLabel},
-                Est. {selectedClub.identity.founded}, Tier {selectedClub.tier}/5)
+                Selected: <strong style={{ color: 'var(--km-text)' }}>{selectedClub.name}</strong> ({className},
+                Tier {selectedClub.tier}/5)
               </div>
               <button
                 type="button"

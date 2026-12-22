@@ -16,7 +16,7 @@ import {
   TUNING,
 } from '../engine';
 import type { BoardRequestRecord, Club, CupCompetition, PlayerAttributes } from '../engine';
-import { migrateSave, SAVE_VERSION } from '../state/persistence';
+import { SAVE_VERSION } from '../state/persistence';
 import type { SaveGameData } from '../state/persistence';
 import { useGameStore } from '../state/gameStore';
 
@@ -229,23 +229,6 @@ describe('Board requests and promises', () => {
     );
     const thirdPromise = await useGameStore.getState().makeBoardPromise('young_player_minutes');
     expect(thirdPromise.ok).toBe(false);
-  });
-
-  it('migrates old saves with board request and promise defaults', () => {
-    const world = generateLeagueWorld(909);
-    const club = world.clubs[0]!;
-    const oldSave = makeSave(world, club);
-    delete oldSave.boardRequests;
-    delete oldSave.boardPromises;
-    delete oldSave.boardRequestsSeason;
-    delete oldSave.boardRequestsUsed;
-    oldSave.version = 11;
-    const migrated = migrateSave(oldSave);
-    expect(migrated.version).toBe(SAVE_VERSION);
-    expect(migrated.boardRequests).toEqual([]);
-    expect(migrated.boardPromises).toEqual([]);
-    expect(migrated.boardRequestsSeason).toBe(world.seasonNumber);
-    expect(migrated.boardRequestsUsed).toBe(0);
   });
 
   it('keeps the new world and cup helpers working with the existing engine', () => {

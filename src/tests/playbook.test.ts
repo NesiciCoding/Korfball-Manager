@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CLUB_TEMPLATES,
+  createClubRoster,
+  SeededRng,
   buildDefaultTactics,
   generateLeagueWorld,
   KorfballMatchSimulator,
@@ -14,8 +17,13 @@ import {
   type TeamTactics,
 } from '../engine';
 
-const world = generateLeagueWorld(21);
-const [a, b] = world.clubs as [Club, Club];
+// Two fixed squads, so the balance check does not depend on how the world is built.
+const rng = new SeededRng(21);
+const base = generateLeagueWorld(21);
+const [a, b] = CLUB_TEMPLATES.slice(0, 2).map((template, i): Club => {
+  const roster = createClubRoster(rng, `club-${i + 1}`, template.tier, template.culture);
+  return { ...base.clubs[i]!, roster, defaultTactics: buildDefaultTactics(roster) };
+}) as [Club, Club];
 
 function withPlays(club: Club, plays: Play[], weight = 3): TeamTactics {
   const t = structuredClone(club.defaultTactics);

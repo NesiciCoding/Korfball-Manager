@@ -17,7 +17,7 @@ import {
   transferAskPrice,
 } from '../engine';
 import type { Club, LeagueWorld, Player, PlayerAttributes } from '../engine';
-import { migrateSave, SAVE_VERSION } from '../state/persistence';
+import { SAVE_VERSION } from '../state/persistence';
 import type { SaveGameData } from '../state/persistence';
 import { useGameStore } from '../state/gameStore';
 
@@ -314,18 +314,4 @@ describe('Transfer windows, negotiations, loans and sell-on clauses', () => {
     expect(oldBudgetAfter - oldBudgetBefore).toBeLessThan(managedBudgetAfter - budgetBefore);
   });
 
-  it('migrates old saves with empty transfer negotiations and loan lists', () => {
-    const world = generateLeagueWorld(1010);
-    const club = world.clubs[0]!;
-    const save = makeSave(world, club);
-    delete save.transferNegotiations;
-    delete save.loanDeals;
-    delete save.lastAiTransferKey;
-    save.version = 14;
-    const migrated = migrateSave(save);
-    expect(migrated.version).toBe(SAVE_VERSION);
-    expect(migrated.transferNegotiations).toEqual([]);
-    expect(migrated.loanDeals).toEqual([]);
-    expect(migrated.lastAiTransferKey).toBeUndefined();
-  });
 });

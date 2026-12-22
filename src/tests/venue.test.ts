@@ -21,7 +21,6 @@ import {
   VENUE_PARTS,
   type Club,
 } from '../engine';
-import { migrateSave, SAVE_VERSION, type SaveGameData } from '../state/persistence';
 
 const newClub = (budget = 1000): Club => ({ ...generateLeagueWorld(7).clubs[0]!, budget });
 
@@ -40,22 +39,6 @@ describe('Venue model', () => {
     const club = newClub();
     expect(club.facilityLevel).toBe(1);
     expect(venueOf(club)).toMatchObject({ hallTenure: 'rental', fieldTenure: 'rental', parts: {} });
-  });
-
-  it('keeps the old facility level as the rental hall level when migrating a save', () => {
-    const world = generateLeagueWorld(11);
-    world.clubs[0]!.facilityLevel = 4;
-    const budget = world.clubs[0]!.budget;
-    const save = {
-      id: 'old', name: 'old', managerName: 'm', managedClubId: world.clubs[0]!.id, currentRound: 1,
-      updatedAt: '', version: 17, world, seasonPlayerStats: {}, matchSummaries: {},
-    } as SaveGameData;
-    const migrated = migrateSave(save);
-    const club = migrated.world.clubs[0]!;
-    expect(migrated.version).toBe(SAVE_VERSION);
-    expect(club.facilityLevel).toBe(4);
-    expect(club.budget).toBe(budget);
-    expect(venueOf(club).hallTenure).toBe('rental');
   });
 
   it('never lets the crowd exceed the hall capacity', () => {

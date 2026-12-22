@@ -2,22 +2,15 @@ import { LEAGUE_DEFAULTS } from '../constants';
 import { TUNING } from '../tuning';
 import { clamp, SeededRng } from '../rng';
 import { buildDefaultTactics } from '../season/aiManager';
-import { generateDoubleRoundRobin, leagueFixturePrefix } from '../season/scheduler';
-import { generateCup } from '../season/cup';
-import { generateContinentalCup, selectContinentalParticipants } from '../season/continentalCup';
 import { generatePlayerTraits } from '../traits';
-import { assignRivalries } from '../season/rivalries';
-import { SECOND_DIVISION_NAME, divisionCompetitionId } from '../season/competitions';
 import type {
   Club,
-  Competition,
   Gender,
-  LeagueWorld,
   Player,
   PlayerAttributes,
   PlayerRole,
 } from '../types';
-import { CLUB_TEMPLATES, pickNameCulture, type NameCultureId } from './names';
+import { pickNameCulture, type NameCultureId } from './names';
 
 const ROLES: readonly PlayerRole[] = ['shooter', 'rebounder', 'playmaker', 'allrounder'];
 
@@ -133,6 +126,7 @@ export function createClubRoster(
   clubId: string,
   tier: number,
   culture?: NameCultureId,
+  ageRange?: [number, number],
 ): Player[] {
   const roster: Player[] = [];
   const perGender = rng.int(
@@ -144,7 +138,7 @@ export function createClubRoster(
       const role: PlayerRole = i < 4 ? ROLES[i]! : rng.pick(ROLES);
       const isStarter = i < 4;
       roster.push(
-        generatePlayer(rng, `${clubId}-${gender.toLowerCase()}${i + 1}`, gender, role, tier, isStarter, undefined, culture),
+        generatePlayer(rng, `${clubId}-${gender.toLowerCase()}${i + 1}`, gender, role, tier, isStarter, ageRange, culture),
       );
     }
   }
@@ -203,92 +197,4 @@ export function generateInternationalClubs(seed: number): Club[] {
       facilityLevel: 1,
     };
   });
-}
-
-/**
- * Generates a Dutch/Belgian-inspired fictional indoor korfball world with two
- * divisions of 10 clubs each and a national cup. Uses the first
- * `clubCount * 2` entries of CLUB_TEMPLATES (default 10 per division, 20 clubs).
- * The top 10 templates form Division 1, the next 10 form Division 2.
- * Each club receives 7–8 male and 7–8 female players with complementary roles, plus
- * validated default 2M+2F tactics for both vaks.
- */
-export function generateLeagueWorld(
-  seed = 20261220,
-  name = 'Lowlands Premier League',
-  clubCount = LEAGUE_DEFAULTS.CLUB_COUNT,
-): LeagueWorld {
-  const rng = new SeededRng(seed);
-  const clubs: Club[] = [];
-  const perDivision = Math.max(2, Math.min(clubCount, Math.floor(CLUB_TEMPLATES.length / 2)));
-  const divisionCount = 2;
-  const selectedTemplates = CLUB_TEMPLATES.slice(0, Math.min(perDivision * divisionCount, CLUB_TEMPLATES.length));
-
-  selectedTemplates.forEach((tpl, clubIdx) => {
-    const clubId = `club-${clubIdx + 1}`;
-    const division = Math.floor(clubIdx / perDivision) + 1;
-    const roster = createClubRoster(rng, clubId, tpl.tier, tpl.culture);
-    // Spread initial contract lengths so not every player expires in the same season.
-    const contractSpan = TUNING.contracts.initialMaxYears - TUNING.contracts.initialMinYears + 1;
-    roster.forEach((player, idx) => {
-      player.contractEnd = TUNING.contracts.initialMinYears + (idx % contractSpan);
-    });
-    const club: Club = {
-      id: clubId,
-      name: tpl.name,
-      identity: { ...tpl.identity },
-      tier: tpl.tier,
-      division,
-      roster,
-      defaultTactics: buildDefaultTactics(roster),
-      budget: TUNING.economy.budgetBase + tpl.tier * TUNING.economy.budgetPerTier,
-      trainingFocus: 'balanced',
-      facilityLevel: 1,
-      culture: tpl.culture,
-    };
-    clubs.push(club);
-  });
-  assignRivalries(clubs);
-
-  const competitions: Competition[] = [];
-  const divisionNames: Record<number, string> = { 1: name, 2: SECOND_DIVISION_NAME };
-  let leagueRounds = 18;
-  for (let division = 1; division <= divisionCount; division++) {
-    const ids = clubs.filter((c) => c.division === division).map((c) => c.id);
-    if (ids.length < 2) continue;
-    const schedule = generateDoubleRoundRobin(ids, 1, leagueFixturePrefix(division));
-    leagueRounds = schedule.totalRegularRounds;
-    competitions.push({
-      id: divisionCompetitionId(division),
-      name: divisionNames[division] ?? `${name} Division ${division}`,
-      kind: 'league',
-      division,
-      seasonNumber: 1,
-      schedule,
-    });
-  }
-
-  competitions.push(
-    generateCup(clubs, 1, leagueRounds, new SeededRng((seed ^ 0x51f15e) >>> 0)),
-  );
-
-  const internationalClubs = generateInternationalClubs(seed);
-  const world: LeagueWorld = {
-    name,
-    seasonNumber: 1,
-    seed,
-    clubs,
-    internationalClubs,
-    competitions,
-  };
-  competitions.push(
-    generateContinentalCup(
-      selectContinentalParticipants(world),
-      internationalClubs.map((c) => c.id),
-      1,
-      leagueRounds,
-      new SeededRng((seed ^ 0xc0a7) >>> 0),
-    ),
-  );
-  return world;
 }

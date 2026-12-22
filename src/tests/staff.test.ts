@@ -21,7 +21,7 @@ import {
   youthTrainerQualityBoost,
 } from '../engine';
 import type { Club, LeagueWorld, Player, PlayerAttributes, StaffMember, StaffRoleId } from '../engine';
-import { migrateSave, SAVE_VERSION } from '../state/persistence';
+import { SAVE_VERSION } from '../state/persistence';
 import type { SaveGameData } from '../state/persistence';
 import { useGameStore } from '../state/gameStore';
 
@@ -252,7 +252,7 @@ describe('Staff roles, ratings, wages and effects', () => {
     expect(second.staffWagesByClub[club.id]).toBe(0);
   });
 
-  it('hires and fires staff through the store and migrates old saves', async () => {
+  it('hires and fires staff through the store', async () => {
     const world = generateLeagueWorld(606);
     const club = world.clubs[0]!;
     club.budget = 100;
@@ -289,13 +289,5 @@ describe('Staff roles, ratings, wages and effects', () => {
     // After firing, the same candidate can be hired again.
     const rehire = await useGameStore.getState().hireStaff(assistantCandidates[0]!.id);
     expect(rehire.ok).toBe(true);
-
-    // Migration from v15 adds an empty staff list to clubs.
-    const oldSave = makeSave(generateLeagueWorld(707), generateLeagueWorld(707).clubs[0]!);
-    for (const c of oldSave.world.clubs) delete c.staff;
-    oldSave.version = 15;
-    const migrated = migrateSave(oldSave);
-    expect(migrated.version).toBe(SAVE_VERSION);
-    for (const c of migrated.world.clubs) expect(c.staff).toEqual([]);
   });
 });

@@ -2,7 +2,7 @@
 
 Engine code: `src/engine/season/pyramid/`. Tests: `src/tests/pyramid.test.ts`.
 
-**Status:** standalone. The game still runs its two 10-club divisions; nothing in the UI, saves or career flow uses this module yet.
+**Status:** used by the game. Tests also in `src/tests/seasonEnd.test.ts`.
 
 ## Sources (season 2026-2027)
 
@@ -34,11 +34,16 @@ Korfbal League classes are one poule of 10 (18 rounds). All others are poules of
 
 Not modelled: age limits for youth teams, player eligibility between teams (article 21), withdrawals.
 
-## Still to do to make it playable
+## How the game uses it
 
-1. Names and identities for 276 clubs (the generator has about 48).
-2. Squads: full player rosters for the managed club and its poule, a rating only for the rest, to keep saves small.
-3. Career flow: replace the two divisions, the current play-offs and the promotion play-off.
-4. Adapt the cup, Continental Cup, economy, board targets and AI transfers to the levels.
-5. League screen for browsing classes and poules.
-6. Save migration from format v18.
+- `LeagueWorld.pyramid` holds every team and poule. `LeagueWorld.clubs` holds full squads only for the managed team's group: its poule, every poule of its class when the class has play-offs, and both top leagues together.
+- Other classes get results from team strength. The same seed is used for the tables on screen and at the end of the season.
+- Clubs, names and towns are fictional. The first 20 clubs are the game's original ones.
+- The National Cup, Continental Cup and Super Cup exist only at Korfbal League and Korfbal League 2 level.
+- Youth teams drop over-age players each season (U19 18, U17 16, U15 14), get new young players and do not trade.
+- A manager moves up by promotion or by accepting a job, which starts next season.
+- Saves older than format v19 cannot be loaded.
+
+## Balance that still needs play-testing
+
+Money, wages and job-offer reputation for levels below Korfbal League 2 are first estimates. The five-season economy test covers only the two top leagues. Youth team player ratings are not yet lower than senior ratings.

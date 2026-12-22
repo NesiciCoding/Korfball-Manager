@@ -41,10 +41,17 @@ import {
   leaderWageMultiplier,
   mentorDevelopmentMultiplier,
 } from '../traits';
-import { generateDoubleRoundRobin, leagueFixturePrefix } from './scheduler';
+import { concludeSeason, ensurePlace, regroupClubs } from './seasonEnd';
+import { economyLevel, youthAges } from './pyramid/levels';
+import {
+  classOfTeam,
+  groupLeagues,
+  playsCups,
+  toPyramidWorld,
+} from '../generator/pyramidWorld';
+import { assignRivalries } from './rivalries';
 import { getDifficulty, TUNING } from '../tuning';
 import { getLeagueCompetitions } from './competitions';
-import { computeStandings } from './standings';
 import { cupTargetLabel, generateCup } from './cup';
 import { generateContinentalCup, selectContinentalParticipants } from './continentalCup';
 import { createSuperCup } from './superCup';
@@ -60,13 +67,11 @@ import type {
   Competition,
   DifficultyId,
   Gender,
-  LeagueCompetition,
   LeagueWorld,
   MatchResult,
   Player,
   PlayerAttributes,
   PlayerRole,
-  PromotionPlayoffCompetition,
   SeasonAward,
   StandingRow,
   TransferListing,
@@ -378,8 +383,7 @@ export function applyRoundEconomy(
   const cupHome = new Set(options.cupHomeClubIds ?? []);
   const clubById = new Map(world.clubs.map((c) => [c.id, c]));
   // Clubs in lower divisions earn less match income; better facilities add home income.
-  const incomeFactor = (clubId: string) =>
-    (clubById.get(clubId)?.division ?? 1) > 1 ? eco.secondDivisionIncomeFactor : 1;
+  const incomeFactor = (clubId: string) => eco.incomeFactorByDivision[clubById.get(clubId)?.division ?? 1] ?? 1;
   const homeFactor = (clubId: string) =>
     1 + eco.facilityIncomeBonus * (facilityLevel(clubById.get(clubId) ?? {}) - 1);
   const income = new Map<string, number>();
@@ -508,7 +512,7 @@ export function isSackedByBoard(confidence: number): boolean {
 export function leaguePrizeForPosition(positionIndex: number, division = 1): number {
   const eco = TUNING.economy;
   const base = eco.prizeByPosition[positionIndex] ?? eco.defaultPrize;
-  return division <= 1 ? base : roundMoney(base * eco.secondDivisionPrizeFactor);
+  return division <= 1 ? base : roundMoney(base * (eco.prizeFactorByDivision[division] ?? 1));
 }
 
 /**
@@ -1147,75 +1151,35 @@ export interface NextSeasonResult {
 }
 
 /**
- * Builds the next season: clubs move between divisions by promotion and
- * relegation (including the promotion play-off result), players age and
- * develop, veterans retire and are replaced by youth prospects, every club
- * gets a youth intake from its facility, AI clubs upgrade facilities and sign
- * free agents from the new season market (releasing their weakest player when
- * the squad is full), every club gets the season baseline money, and new
- * league and cup schedules are generated. Pass excludeClubId for the managed
- * club: it keeps its facility as it is and does not sign on the AI market.
+ * Builds the next season: every team of the pyramid moves by the KNKV rules,
+ * players age and develop, veterans retire and are replaced by youth prospects,
+ * senior clubs get a youth intake from their facility, AI clubs upgrade
+ * facilities and sign free agents, every club gets the season baseline money,
+ * and new league and cup schedules are generated. Pass excludeClubId for the
+ * managed team: it keeps its facility as it is and does not sign on the AI
+ * market. Pass nextTeamId when the manager takes over another team.
  * Returns the new world and the free agent listings left for the manager.
  */
 export function advanceWorldToNextSeason(
   world: LeagueWorld,
   rng: SeededRng,
-  options: { excludeClubId?: string } = {},
+  options: { excludeClubId?: string; nextTeamId?: string } = {},
 ): NextSeasonResult {
   const nextSeason = world.seasonNumber + 1;
   const e = TUNING.economy;
   const g = TUNING.growth;
 
-  // Final division tables decide promotion and relegation before the new season.
-  const leagueComps = getLeagueCompetitions(world);
-  const compByDivision = new Map(leagueComps.map((c) => [c.division, c]));
-  const standingsByDivision = new Map<number, StandingRow[]>();
-  for (const comp of leagueComps) {
-    const ids = world.clubs.filter((c) => c.division === comp.division).map((c) => c.id);
-    standingsByDivision.set(comp.division, computeStandings(ids, comp.schedule.fixtures));
-  }
-  const nextDivision = new Map(world.clubs.map((c) => [c.id, c.division]));
+  const outcome = concludeSeason(world);
+  const nextState = outcome.next;
+  const managedTeamId = options.nextTeamId ?? options.excludeClubId ?? world.clubs[0]!.id;
+  ensurePlace(nextState, managedTeamId);
+  const nextDivision = new Map<string, number>();
   const relegated = new Set<string>();
-  const spots = TUNING.competition.promotionSpots;
-  const finished = (comp: LeagueCompetition) => comp.schedule.fixtures.every((f) => f.played);
-  for (const [division, upper] of standingsByDivision) {
-    const lower = standingsByDivision.get(division + 1);
-    const upperComp = compByDivision.get(division)!;
-    const lowerComp = compByDivision.get(division + 1);
-    if (!lower || !lowerComp) continue;
-    // Only swap clubs when both divisions finished their regular season (old saves
-    // that were migrated late may have an unplayed lower division).
-    if (!finished(upperComp) || !finished(lowerComp)) continue;
-    const count = Math.min(spots, upper.length, lower.length);
-    // Bottom clubs of the upper division go down, top clubs of the lower division come up.
-    for (const row of upper.slice(upper.length - count)) {
-      nextDivision.set(row.clubId, division + 1);
-      relegated.add(row.clubId);
-    }
-    for (const row of lower.slice(0, count)) nextDivision.set(row.clubId, division);
-  }
-
-  // Promotion play-off: when the lower-division club wins, it swaps with the
-  // higher-division club. Without a played play-off, the automatic swaps stand.
-  const playoffComp = world.competitions.find(
-    (c): c is PromotionPlayoffCompetition => c.kind === 'promotion_playoff',
-  );
-  const playoffResult = playoffComp?.fixture.played ? playoffComp.fixture.result : undefined;
-  if (playoffComp && playoffResult) {
-    const pf = playoffComp.fixture;
-    const homeClub = world.clubs.find((c) => c.id === pf.homeClubId);
-    const awayClub = world.clubs.find((c) => c.id === pf.awayClubId);
-    if (homeClub && awayClub && nextDivision.has(homeClub.id) && nextDivision.has(awayClub.id)) {
-      const upperComp = compByDivision.get(homeClub.division);
-      const lowerComp = compByDivision.get(awayClub.division);
-      const bothFinished =
-        upperComp && lowerComp && finished(upperComp) && finished(lowerComp);
-      if (bothFinished && playoffResult.awayGoals > playoffResult.homeGoals) {
-        nextDivision.set(awayClub.id, homeClub.division);
-        nextDivision.set(homeClub.id, awayClub.division);
-        relegated.add(homeClub.id);
-      }
-    }
+  for (const club of world.clubs) {
+    const classId = classOfTeam(nextState, club.id);
+    if (!classId) continue;
+    nextDivision.set(club.id, economyLevel(classId));
+    if (economyLevel(classId) > club.division) relegated.add(club.id);
   }
 
   const intakeRoles: readonly PlayerRole[] = ['shooter', 'rebounder', 'playmaker', 'allrounder'];
@@ -1322,8 +1286,11 @@ export function advanceWorldToNextSeason(
     // Youth intake: every club gets young players each season. A better facility
     // gives a second player and raises their quality.
     // At academy level 1 the current annual intake is unchanged.
+    // Youth teams renew their squad by age instead (see regroupClubs).
     const intakeCount =
-      (level >= e.youthIntakeFacilityTwoFromLevel ? 2 : 1) + academyIntakeBonus(acadLevel);
+      club.classId && youthAges(club.classId)
+        ? 0
+        : (level >= e.youthIntakeFacilityTwoFromLevel ? 2 : 1) + academyIntakeBonus(acadLevel);
     const facilityQuality =
       level >= e.youthIntakeQualityUpFromLevel
         ? 1
@@ -1358,73 +1325,70 @@ export function advanceWorldToNextSeason(
     }
     return rebuilt;
   });
+  // Squads of next season: the teams the managed team meets.
+  const regrouped = regroupClubs(clubs, nextState, managedTeamId, world.seed);
+  const nextClubs = regrouped.clubs;
+  const youthGroup = youthAges(regrouped.group[0]!.classId) !== null;
+
   // New season free agent market. AI clubs sign players from it first; the
-  // listings that are left are on the market for the manager.
-  const nextWorld: LeagueWorld = { ...world, seasonNumber: nextSeason, clubs };
+  // listings that are left are on the market for the manager. Youth teams do
+  // not trade players.
+  const nextWorld: LeagueWorld = {
+    ...world,
+    seasonNumber: nextSeason,
+    clubs: nextClubs,
+    pyramid: toPyramidWorld(nextState),
+  };
   const marketRng = new SeededRng((world.seed ^ (nextSeason * 104729)) >>> 0);
   // Released players join the new season market for the manager (and AI clubs).
-  const marketListings = [...generateTransferMarket(nextWorld, marketRng), ...releasedListings];
-  const transferMarket = runAiFreeAgentSignings(
-    nextWorld,
-    marketListings,
-    marketRng,
-    options.excludeClubId,
-  );
+  const transferMarket = youthGroup
+    ? []
+    : runAiFreeAgentSignings(
+        nextWorld,
+        [...generateTransferMarket(nextWorld, marketRng), ...releasedListings],
+        marketRng,
+        managedTeamId,
+      );
   // Build tactics again, because AI signings can change a roster.
-  for (const club of clubs) club.defaultTactics = buildDefaultTactics(club.roster, club.defaultTactics);
-  // Strength tier follows the squad strength inside the new division.
-  assignDivisionTiers(clubs);
+  for (const club of nextClubs) club.defaultTactics = buildDefaultTactics(club.roster, club.defaultTactics);
+  // Strength tier follows the squad strength inside the new class.
+  assignDivisionTiers(nextClubs);
+  assignRivalries(nextClubs);
 
-  // Continental Cup qualifiers come from the season that just finished.
-  const continentalParticipants = selectContinentalParticipants(world);
-
-  // New round-robin schedule for every division, built from the new division members.
-  const competitions: Competition[] = [];
-  let leagueRounds = 18;
-  for (const template of leagueComps) {
-    const ids = clubs.filter((c) => c.division === template.division).map((c) => c.id);
-    if (ids.length < 2) continue;
-    const schedule = generateDoubleRoundRobin(ids, nextSeason, leagueFixturePrefix(template.division));
-    leagueRounds = schedule.totalRegularRounds;
-    competitions.push({ ...template, seasonNumber: nextSeason, schedule });
-  }
-
-  // Every season gets a fresh cup draw and bracket with all clubs.
-  competitions.push(
-    generateCup(clubs, nextSeason, leagueRounds, new SeededRng((world.seed ^ (nextSeason * 32452843)) >>> 0)),
-  );
-
-  // Season opener: last season's top-division champion against the cup winner.
-  const leagueChampionId =
-    leagueComps[0]?.schedule.playoffs?.championClubId ?? standingsByDivision.get(1)?.[0]?.clubId;
-  const oldCup = world.competitions.find((c) => c.kind === 'cup');
-  const cupWinnerId = oldCup?.kind === 'cup' ? oldCup.cup.winnerClubId : undefined;
-  const superCup = createSuperCup(leagueChampionId, cupWinnerId, nextSeason);
-  if (superCup) competitions.push(superCup);
-
-  // New Continental Cup draw for the best domestic clubs and international guests.
+  const competitions: Competition[] = groupLeagues(regrouped.group, managedTeamId, nextSeason);
   const internationalClubs =
     world.internationalClubs && world.internationalClubs.length >= 2
       ? world.internationalClubs
       : generateInternationalClubs(world.seed);
-  competitions.push(
-    generateContinentalCup(
-      continentalParticipants,
-      internationalClubs.map((c) => c.id),
-      nextSeason,
-      leagueRounds,
-      new SeededRng((world.seed ^ (nextSeason * 49979687)) >>> 0),
-    ),
-  );
+  if (playsCups(regrouped.group)) {
+    const leagueRounds = getLeagueCompetitions({ ...nextWorld, competitions })[0]!.schedule.totalRegularRounds;
+    competitions.push(
+      generateCup(nextClubs, nextSeason, leagueRounds, new SeededRng((world.seed ^ (nextSeason * 32452843)) >>> 0)),
+    );
+    // Season opener: last season's Korfbal League champion against the cup winner.
+    const oldCup = world.competitions.find((c) => c.kind === 'cup');
+    const cupWinnerId = oldCup?.kind === 'cup' ? oldCup.cup.winnerClubId : undefined;
+    const champion = outcome.champions.kl;
+    const has = (id: string | undefined) => nextClubs.some((c) => c.id === id);
+    const superCup = has(champion) && has(cupWinnerId) ? createSuperCup(champion, cupWinnerId, nextSeason) : null;
+    if (superCup) competitions.push(superCup);
+    // Qualifiers come from the season that just finished, when it was a League season.
+    const participants = world.competitions.some((c) => c.kind === 'continental_cup')
+      ? selectContinentalParticipants(world).filter(has)
+      : selectContinentalParticipants({ ...nextWorld, competitions });
+    competitions.push(
+      generateContinentalCup(
+        participants,
+        internationalClubs.map((c) => c.id),
+        nextSeason,
+        leagueRounds,
+        new SeededRng((world.seed ^ (nextSeason * 49979687)) >>> 0),
+      ),
+    );
+  }
 
   return {
-    world: {
-      ...world,
-      seasonNumber: nextSeason,
-      clubs,
-      internationalClubs,
-      competitions,
-    },
+    world: { ...nextWorld, internationalClubs, competitions },
     transferMarket,
   };
 }
@@ -1447,7 +1411,7 @@ export interface VenueSnapshot {
 export function venueSnapshot(club: Club): VenueSnapshot {
   const effects = venueEffects(club);
   const attendance = homeCrowd(club);
-  const incomeFactor = club.division > 1 ? TUNING.economy.secondDivisionIncomeFactor : 1;
+  const incomeFactor = TUNING.economy.incomeFactorByDivision[club.division] ?? 1;
   return {
     capacity: effects.capacity,
     attendance,

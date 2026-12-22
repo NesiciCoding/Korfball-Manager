@@ -1,41 +1,11 @@
 import { LEAGUE_DEFAULTS } from '../constants';
 import type { Fixture, StandingRow } from '../types';
-
-function headToHeadPoints(
-  clubA: string,
-  clubB: string,
-  fixtures: readonly Fixture[],
-): { ptsA: number; ptsB: number; gdA: number; gdB: number } {
-  let ptsA = 0;
-  let ptsB = 0;
-  let gdA = 0;
-  let gdB = 0;
-
-  for (const f of fixtures) {
-    if (!f.played || !f.result || f.stage !== 'regular') continue;
-    const isAB = f.homeClubId === clubA && f.awayClubId === clubB;
-    const isBA = f.homeClubId === clubB && f.awayClubId === clubA;
-    if (!isAB && !isBA) continue;
-
-    const aGoals = isAB ? f.result.homeGoals : f.result.awayGoals;
-    const bGoals = isAB ? f.result.awayGoals : f.result.homeGoals;
-    gdA += aGoals - bGoals;
-    gdB += bGoals - aGoals;
-    if (aGoals > bGoals) ptsA += LEAGUE_DEFAULTS.POINTS_WIN;
-    else if (bGoals > aGoals) ptsB += LEAGUE_DEFAULTS.POINTS_WIN;
-    else {
-      ptsA += LEAGUE_DEFAULTS.POINTS_DRAW;
-      ptsB += LEAGUE_DEFAULTS.POINTS_DRAW;
-    }
-  }
-
-  return { ptsA, ptsB, gdA, gdB };
-}
+import { rankPoule } from './pyramid/ranking';
 
 /**
  * Computes regular-season standings using standard korfball league points:
  * Win = 2 pts, Draw = 1 pt, Loss = 0 pts.
- * Tiebreakers: Points -> Goal Difference -> Head-to-Head -> Goals For -> Club ID.
+ * Tiebreakers: see rankPoule (mutual matches first, then goal difference).
  */
 export function computeStandings(
   clubIds: readonly string[],
@@ -104,15 +74,16 @@ export function computeStandings(
     form: r.form.slice(-5),
   }));
 
-  list.sort((a, b) => {
-    if (b.points !== a.points) return b.points - a.points;
-    if (b.goalDifference !== a.goalDifference) return b.goalDifference - a.goalDifference;
-    const h2h = headToHeadPoints(a.clubId, b.clubId, orderedFixtures);
-    if (h2h.ptsB !== h2h.ptsA) return h2h.ptsB - h2h.ptsA;
-    if (h2h.gdB !== h2h.gdA) return h2h.gdB - h2h.gdA;
-    if (b.goalsFor !== a.goalsFor) return b.goalsFor - a.goalsFor;
-    return a.clubId.localeCompare(b.clubId);
-  });
-
-  return list;
+  // Table order by the KNKV rules.
+  const order = rankPoule(
+    clubIds,
+    orderedFixtures.map((f) => ({
+      homeId: f.homeClubId,
+      awayId: f.awayClubId,
+      homeGoals: f.result!.homeGoals,
+      awayGoals: f.result!.awayGoals,
+    })),
+  );
+  const at = new Map(order.map((row, i) => [row.teamId, i]));
+  return list.sort((a, b) => at.get(a.clubId)! - at.get(b.clubId)!);
 }

@@ -154,6 +154,39 @@ function fill(
     next[classId].push(id);
     assigned.add(id);
   }
+  // When the club rule blocks every preferred team, take the next best that fits.
+  const rest = [...down, ...tables[lower].flat().sort(compareAcrossPoules).map((r) => r.teamId)];
+  for (const id of rest) {
+    if (next[classId].length >= classSize(classId)) break;
+    if ((assigned.has(id) && !down.includes(id)) || rules.blocked(next[classId], id, classId)) continue;
+    const at = down.indexOf(id);
+    if (at >= 0) down.splice(at, 1);
+    next[classId].push(id);
+    assigned.add(id);
+  }
+}
+
+/**
+ * Rule 5: a club with too many teams in a class keeps its best ones (lowest team
+ * number) and the others move down.
+ */
+function dropExtraTeams(
+  next: ClassMembers,
+  teams: ReadonlyMap<string, PyramidTeam>,
+  classId: ClassId,
+  down: string[],
+  assigned: Set<string>,
+): void {
+  const count = new Map<string, number>();
+  for (const id of [...next[classId]].sort((a, b) => teams.get(a)!.number - teams.get(b)!.number)) {
+    const club = teams.get(id)!.clubId;
+    const n = (count.get(club) ?? 0) + 1;
+    count.set(club, n);
+    if (n <= classDef(classId).poules) continue;
+    next[classId].splice(next[classId].indexOf(id), 1);
+    down.push(id);
+    assigned.delete(id);
+  }
 }
 
 /**
@@ -169,7 +202,8 @@ function trim(
   assigned: Set<string>,
 ): void {
   const stayers = (position: number) => atPosition(tables, classId, position);
-  const positions = classDef(classId).poules === 1 ? [8, 7, 6, 5] : [6, 5, 4];
+  // Many teams dropping in at once can push the cut far up the table.
+  const positions = classDef(classId).poules === 1 ? [8, 7, 6, 5, 4, 3, 2, 1] : [6, 5, 4, 3, 2, 1];
   for (const position of positions) {
     for (const id of stayers(position).reverse()) {
       if (next[classId].length <= classSize(classId)) return;
@@ -205,6 +239,7 @@ function reserveLadder(
   place(next, 'r-kl2', atPositions(t, 'r-kl2', 1, 2, 3, 4, 5, 6, 7, 8), done);
   promote(next, t, 'r-hk', 'r-kl2', rules, done);
   let down = atPositions(t, 'r-kl2', 9, 10).filter((id) => !done.has(id));
+  dropExtraTeams(next, teams, 'r-kl2', down, done);
   trim(next, t, 'r-kl2', down, done);
   fill(next, t, 'r-kl2', 'r-hk', down, rules, done, [9, 10], [2, 3]);
 
@@ -214,6 +249,7 @@ function reserveLadder(
     place(next, classId, atPositions(t, classId, 2, 3, 4, 5, 6), done);
     promote(next, t, lower, classId, rules, done);
     const relegated = atPositions(t, classId, 7, 8).filter((id) => !done.has(id));
+    dropExtraTeams(next, teams, classId, relegated, done);
     trim(next, t, classId, relegated, done);
     fill(next, t, classId, lower, relegated, rules, done, [7, 8], [2, 3]);
     down = relegated;

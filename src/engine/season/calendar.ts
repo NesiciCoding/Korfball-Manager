@@ -5,6 +5,7 @@ import { TUNING } from '../tuning';
 import { practiseTactics } from '../familiarity';
 import type { Club, LeagueWorld, MatchResult } from '../types';
 import { getLeagueForClub } from './competitions';
+import { seasonDecided } from './playoffsCompetition';
 
 /** The league round after which the winter break falls. */
 export function winterBreakAfterRound(totalRounds: number): number {
@@ -16,17 +17,14 @@ export function isPreseason(world: LeagueWorld, clubId: string): boolean {
   return getLeagueForClub(world, clubId).schedule.fixtures.every((f) => !f.played);
 }
 
-/** The season is over once the league (and its playoffs, when it has them) is decided. */
-export function isSeasonOver(world: LeagueWorld, clubId: string): boolean {
-  const comp = getLeagueForClub(world, clubId);
-  const s = comp.schedule;
-  if (!s.fixtures.every((f) => f.played)) return false;
-  return comp.division > 1 || !!s.playoffs?.championClubId;
+/** The season is over once the league and its play-offs are decided. */
+export function isSeasonOver(world: LeagueWorld): boolean {
+  return seasonDecided(world);
 }
 
 /** Building work and tenure changes are only allowed outside the playing season. */
 export function isOffSeason(world: LeagueWorld, clubId: string): boolean {
-  return isPreseason(world, clubId) || isSeasonOver(world, clubId);
+  return isPreseason(world, clubId) || isSeasonOver(world);
 }
 
 /**

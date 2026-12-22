@@ -18,8 +18,15 @@ import {
   runAiTransferWindow,
   splitSellOnProceeds,
   tickLoanMinutes,
-  advancePlayoffsToFinal,
+  advancePlayoffs,
   advanceWorldToNextSeason,
+  concludeSeason,
+  classOfTeam,
+  getPlayoffsCompetition,
+  leagueChampion,
+  seasonDecided,
+  youthAges,
+  PYRAMID,
   applyBoardBonus,
   applyManagerMatch,
   applyManagerSeason,
@@ -59,7 +66,6 @@ import {
   cupTargetMet,
   defaultBudgetForTier,
   ensureClubAvailable,
-  ensurePromotionPlayoff,
   applyFriendly,
   applyTrainingCamp,
   applyVenueAction,
@@ -80,7 +86,6 @@ import {
   findClubById,
   generateJobOffers,
   generateLeagueWorld,
-  generatePlayoffBracket,
   generateStaffCandidates,
   generateTransferMarket,
   generateYouthProspects,
@@ -88,16 +93,13 @@ import {
   getBoardTarget,
   getContinentalCupCompetition,
   getCupCompetition,
-  getDivisionCompetition,
   getLeagueCompetitions,
   getLeagueForClub,
-  getPromotionPlayoffCompetition,
   getSuperCupCompetition,
   isBoardTargetMet,
   isContractExpired,
   isDerbyClubs,
   isSackedByBoard,
-  leagueFixturePrefix,
   leaguePrizeForPosition,
   listAllFixtures,
   MAX_SQUAD_PER_GENDER,
@@ -257,8 +259,35 @@ function accumulatePlayerStats(
 }
 
 /** Number of clubs in one division (used for board targets). */
-function divisionSize(world: LeagueWorld, division: number): number {
-  return Math.max(1, world.clubs.filter((c) => c.division === division).length);
+/** Number of teams in the league of a team. */
+function leagueSize(world: LeagueWorld, teamId: string): number {
+  const fixtures = getLeagueForClub(world, teamId).schedule.fixtures;
+  return Math.max(1, new Set(fixtures.map((f) => f.homeClubId)).size);
+}
+
+/** True for a youth team: it has an age limit and no transfer market. */
+function isYouthTeam(club: Club | undefined): boolean {
+  return Boolean(club?.classId && youthAges(club.classId));
+}
+
+/** Starting money of a team the manager takes over: lower levels have less. */
+function managedBudget(club: Club, difficulty: DifficultyId): number {
+  const base = startingBudgetForTier(club.tier, difficulty);
+  const factor = club.division > 2 ? (TUNING.economy.incomeFactorByDivision[club.division] ?? 1) : 1;
+  return roundMoney(base * factor);
+}
+
+/** Money, venue and supporters of the team the manager starts with. */
+function setUpManagedClub(club: Club, difficulty: DifficultyId): Club {
+  return {
+    ...club,
+    budget: managedBudget(club, difficulty),
+    ticketPriceId: 'standard' as const,
+    sponsorDeals: [],
+    academyLevel: 1,
+    venue: createVenue(),
+    fans: createFans(club.tier),
+  };
 }
 
 /** Copies the current attributes of every player in a club (for growth tracking). */
@@ -307,46 +336,6 @@ function buildSummary(fixture: Fixture, result: MatchResult): SavedMatchSummary 
     events: result.events.filter((ev) => REPORT_EVENT_TYPES.has(ev.type)),
     teamStats: result.teamStats,
   };
-}
-
-/**
- * Updates the season history entry with the promotion play-off result once it
- * is known: the promoted and relegated lists and the managed club flags.
- */
-function patchHistoryWithPlayoff(
-  history: SeasonHistoryEntry[],
-  world: LeagueWorld,
-  seasonNumber: number,
-  managedClubId: string,
-): void {
-  const playoff = getPromotionPlayoffCompetition(world);
-  const fixture = playoff?.fixture;
-  if (!fixture?.played || !fixture.result) return;
-  const entry = history.find((h) => h.seasonNumber === seasonNumber);
-  if (!entry?.tables) return;
-  const spots = TUNING.competition.promotionSpots;
-  const maxDivision = Math.max(...entry.tables.map((t) => t.division));
-  const promoted = new Set<string>();
-  const relegated = new Set<string>();
-  for (const table of entry.tables) {
-    const count = Math.min(spots, table.standings.length);
-    if (table.division > 1) {
-      for (const row of table.standings.slice(0, count)) promoted.add(row.clubId);
-    }
-    if (table.division < maxDivision) {
-      for (const row of table.standings.slice(table.standings.length - count)) relegated.add(row.clubId);
-    }
-  }
-  if (fixture.result.awayGoals > fixture.result.homeGoals) {
-    promoted.add(fixture.awayClubId);
-    relegated.add(fixture.homeClubId);
-  }
-  entry.promotedClubIds = [...promoted];
-  entry.relegatedClubIds = [...relegated];
-  if (entry.managedDivision !== undefined) {
-    entry.managedPromoted = promoted.has(managedClubId);
-    entry.managedRelegated = relegated.has(managedClubId);
-  }
 }
 
 interface GameStoreState {
@@ -462,8 +451,8 @@ interface GameStoreState {
   advanceNextRoundAiOnly: () => Promise<void>;
 
   getManagedClub: () => Club | null;
-  /** Standings of one division (default: the division of the managed club). */
-  getStandings: (division?: number) => StandingRow[];
+  /** Standings of one league competition (default: that of the managed team). */
+  getStandings: (competitionId?: string) => StandingRow[];
 }
 
 /** Puts the manager's coaching style on the club they now manage, and removes it elsewhere. */
@@ -525,18 +514,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       await get().updateSettings({ theme });
     }
     const worldSeed = seed ?? Math.floor(Date.now() % 2147483647);
-    const world = generateLeagueWorld(worldSeed);
+    const world = generateLeagueWorld(worldSeed, clubId);
     const difficulty: DifficultyId = chosenDifficulty ?? 'normal';
     // Difficulty changes the starting budget of every club.
-    world.clubs = world.clubs.map((c) => ({
-      ...c,
-      budget: startingBudgetForTier(c.tier, difficulty),
-      ticketPriceId: 'standard' as const,
-      sponsorDeals: [],
-      academyLevel: 1,
-      venue: createVenue(),
-      fans: createFans(c.tier),
-    }));
+    world.clubs = world.clubs.map((c) => setUpManagedClub(c, difficulty));
     const chosenClub = world.clubs.find((c) => c.id === clubId) ?? world.clubs[0]!;
     const id = `save-${Date.now()}`;
     const save: SaveGameData = {
@@ -551,10 +532,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       seasonPlayerStats: {},
       matchSummaries: {},
       seasonHistory: [],
-      transferMarket: generateTransferMarket(world, new SeededRng((worldSeed ^ 0x51f15e) >>> 0)),
+      transferMarket: isYouthTeam(chosenClub)
+        ? []
+        : generateTransferMarket(world, new SeededRng((worldSeed ^ 0x51f15e) >>> 0)),
       difficulty,
-      boardTargetPosition: getBoardTarget(chosenClub, difficulty, divisionSize(world, chosenClub.division)),
-      boardCupTargetRound: getBoardCupTarget(chosenClub),
+      boardTargetPosition: getBoardTarget(chosenClub, difficulty, leagueSize(world, chosenClub.id)),
+      boardCupTargetRound: getCupCompetition(world) ? getBoardCupTarget(chosenClub) : undefined,
       boardConfidence: TUNING.economy.confidenceStart,
       sacked: false,
       seasonStartAttributes: snapshotAttributes(chosenClub),
@@ -594,7 +577,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   loadSave: async (saveId) => {
     const save = await getSaveGame(saveId);
     if (!save) {
-      set({ statusMessage: 'Could not find that save slot in IndexedDB.' });
+      set({ statusMessage: 'Could not load that save. Saves from older versions need a new career.' });
       return;
     }
     set({
@@ -768,6 +751,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   signFreeAgent: async (playerId) => {
     const save = get().activeSave;
     if (!save) return { ok: false, message: 'No active save.' };
+    if (isYouthTeam(save.world.clubs.find((c) => c.id === save.managedClubId))) {
+      return { ok: false, message: 'Youth teams do not trade players.' };
+    }
     const listing = (save.transferMarket ?? []).find((l) => l.player.id === playerId);
     if (!listing) return { ok: false, message: 'Player is no longer on the market.' };
     const club = save.world.clubs.find((c) => c.id === save.managedClubId);
@@ -1065,6 +1051,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!club) return { ok: false, message: 'Managed club not found.' };
     const prospect = (save.youthProspects ?? []).find((p) => p.player.id === prospectId);
     if (!prospect) return { ok: false, message: 'That prospect is no longer available.' };
+    const ages = club.classId ? youthAges(club.classId) : null;
+    if (ages && prospect.player.age > ages[1]) {
+      return { ok: false, message: `Too old for this team (maximum age ${ages[1]}).` };
+    }
     const sameGender = club.roster.filter((p) => p.gender === prospect.player.gender).length;
     if (sameGender >= MAX_SQUAD_PER_GENDER) {
       return { ok: false, message: `Squad limit reached (max ${MAX_SQUAD_PER_GENDER} per gender).` };
@@ -1216,6 +1206,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   makeTransferOffer: async (playerId, feeInput) => {
     const save = get().activeSave;
     if (!save) return { ok: false, message: 'No active save.' };
+    if (isYouthTeam(save.world.clubs.find((c) => c.id === save.managedClubId))) {
+      return { ok: false, message: 'Youth teams do not trade players.' };
+    }
     const club = save.world.clubs.find((c) => c.id === save.managedClubId);
     if (!club) return { ok: false, message: 'Managed club not found.' };
     const window = getTransferWindow(save.world, save.currentRound);
@@ -1347,6 +1340,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   loanInPlayer: async (playerId, wageSharePct, minMinutes) => {
     const save = get().activeSave;
     if (!save) return { ok: false, message: 'No active save.' };
+    if (isYouthTeam(save.world.clubs.find((c) => c.id === save.managedClubId))) {
+      return { ok: false, message: 'Youth teams do not trade players.' };
+    }
     const club = save.world.clubs.find((c) => c.id === save.managedClubId);
     if (!club) return { ok: false, message: 'Managed club not found.' };
     const window = getTransferWindow(save.world, save.currentRound);
@@ -1639,35 +1635,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   takeJobAtClub: async (clubId) => {
-    const save = get().activeSave;
-    if (!save) return;
-    const club = save.world.clubs.find((c) => c.id === clubId);
-    if (!club) return;
-    const updatedSave: SaveGameData = {
-      ...save,
-      world: coachClub(save.world, clubId, save.coachingStyle),
-      managedClubId: clubId,
-      sacked: false,
-      boardConfidence: TUNING.economy.confidenceAfterNewJob,
-      boardTargetPosition: getBoardTarget(club, save.difficulty ?? 'normal', divisionSize(save.world, club.division)),
-      boardCupTargetRound: getBoardCupTarget(club),
-      seasonStartAttributes: snapshotAttributes(club),
-      roundReview: undefined,
-      jobOffers: [],
-      boardRequestsUsed: 0,
-      boardRequestsSeason: save.world.seasonNumber,
-      boardPromises: (save.boardPromises ?? []).filter((p) => p.status !== 'active'),
-      transferNegotiations: [],
-      youthProspects: [],
-      youthScoutSeason: undefined,
-      youthLastMatchKey: undefined,
-      updatedAt: new Date().toISOString(),
-    };
-    await putSaveGame(updatedSave);
-    set({
-      activeSave: updatedSave,
-      statusMessage: `You are the new manager of ${club.name}. The board gives you a fresh start.`,
-    });
+    await get().acceptJobOffer(clubId);
   },
 
   acceptJobOffer: async (clubId) => {
@@ -1675,30 +1643,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!save) return { ok: false, message: 'No active save.' };
     const offer = (save.jobOffers ?? []).find((o) => o.clubId === clubId);
     if (!offer) return { ok: false, message: 'That job offer is no longer available.' };
-    const club = save.world.clubs.find((c) => c.id === clubId);
-    if (!club) return { ok: false, message: 'Club not found.' };
     const updatedSave: SaveGameData = {
       ...save,
-      world: coachClub(save.world, clubId, save.coachingStyle),
-      managedClubId: clubId,
+      pendingTeamId: clubId,
       sacked: false,
-      boardConfidence: TUNING.economy.confidenceAfterNewJob,
-      boardTargetPosition: getBoardTarget(club, save.difficulty ?? 'normal', divisionSize(save.world, club.division)),
-      boardCupTargetRound: getBoardCupTarget(club),
-      seasonStartAttributes: snapshotAttributes(club),
-      roundReview: undefined,
       jobOffers: [],
-      boardRequestsUsed: 0,
-      boardRequestsSeason: save.world.seasonNumber,
-      boardPromises: (save.boardPromises ?? []).filter((p) => p.status !== 'active'),
-      transferNegotiations: [],
-      youthProspects: [],
-      youthScoutSeason: undefined,
-      youthLastMatchKey: undefined,
       updatedAt: new Date().toISOString(),
     };
     await putSaveGame(updatedSave);
-    const message = `You accepted the job at ${club.name}. The board gives you a fresh start.`;
+    const message = `You accepted the job at ${offer.clubName} (${offer.className}). You start there next season.`;
     set({ activeSave: updatedSave, statusMessage: message });
     return { ok: true, message };
   },
@@ -1726,29 +1679,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({ statusMessage: 'Take a new club before you start the next season.' });
       return;
     }
-    const managedLeague = getLeagueForClub(save.world, save.managedClubId);
-    // The top division ends with the Grand Final; lower divisions end with the table.
-    const seasonDecided =
-      managedLeague.division === 1
-        ? Boolean(managedLeague.schedule.playoffs?.championClubId)
-        : managedLeague.schedule.fixtures.every((f) => f.played);
-    if (!seasonDecided) {
-      set({
-        statusMessage:
-          managedLeague.division === 1
-            ? 'Finish the Grand Final before starting the next season.'
-            : 'Finish the league season before starting the next season.',
-      });
-      return;
-    }
-    const promotionPlayoff = getPromotionPlayoffCompetition(save.world);
-    if (
-      promotionPlayoff &&
-      !promotionPlayoff.fixture.played &&
-      (promotionPlayoff.fixture.homeClubId === save.managedClubId ||
-        promotionPlayoff.fixture.awayClubId === save.managedClubId)
-    ) {
-      set({ statusMessage: 'Play the promotion play-off before starting the next season.' });
+    if (!seasonDecided(save.world)) {
+      set({ statusMessage: 'Finish the league season and its play-offs before starting the next season.' });
       return;
     }
     const expiringBeforeRollover =
@@ -1765,32 +1697,44 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     );
     // The rollover includes AI clubs signing free agents; the market that is
     // left over is for the manager.
+    const managedId = save.pendingTeamId ?? save.managedClubId;
+    const movedTeam = managedId !== save.managedClubId;
     const { world: rolledWorld, transferMarket: market } = advanceWorldToNextSeason(loanResult.world, rng, {
       excludeClubId: save.managedClubId,
+      nextTeamId: managedId,
     });
+    const youth = isYouthTeam(rolledWorld.clubs.find((c) => c.id === managedId));
     // Pre-season window: AI clubs do basic transfer business before the new season.
-    const aiWindow = runAiTransferWindow(
-      rolledWorld,
-      new SeededRng((save.world.seed ^ (rolledWorld.seasonNumber * 15485863)) >>> 0),
-      save.managedClubId,
-    );
+    const aiWindow = youth
+      ? { world: rolledWorld }
+      : runAiTransferWindow(
+          rolledWorld,
+          new SeededRng((save.world.seed ^ (rolledWorld.seasonNumber * 15485863)) >>> 0),
+          managedId,
+        );
     // Sponsor deals last one season; fresh offers appear in the new season.
-    const nextWorld = {
+    let nextWorld: LeagueWorld = {
       ...aiWindow.world,
-      clubs: aiWindow.world.clubs.map((c) =>
-        c.id === save.managedClubId ? { ...c, sponsorDeals: [] } : c,
-      ),
+      clubs: aiWindow.world.clubs.map((c) => {
+        if (c.id !== managedId) return c;
+        return movedTeam ? setUpManagedClub(c, save.difficulty ?? 'normal') : { ...c, sponsorDeals: [] };
+      }),
     };
-    const playingWorld = giveAiPlays(nextWorld, save.managedClubId);
-    const nextManagedClub = playingWorld.clubs.find((c) => c.id === save.managedClubId);
+    if (movedTeam) nextWorld = coachClub(nextWorld, managedId, save.coachingStyle);
+    const playingWorld = giveAiPlays(nextWorld, managedId);
+    const nextManagedClub = playingWorld.clubs.find((c) => c.id === managedId);
     const oldClub = save.world.clubs.find((c) => c.id === save.managedClubId);
     const legacy =
-      oldClub && nextManagedClub
+      !movedTeam && oldClub && nextManagedClub
         ? closeSeasonLegacy(save.playerCareers ?? {}, save.seasonPlayerStats, oldClub, nextManagedClub, save.world.seasonNumber)
         : null;
     const updatedSave: SaveGameData = {
       ...save,
       world: playingWorld,
+      managedClubId: managedId,
+      pendingTeamId: undefined,
+      boardConfidence: movedTeam ? TUNING.economy.confidenceAfterNewJob : save.boardConfidence,
+      boardPromises: movedTeam ? (save.boardPromises ?? []).filter((p) => p.status !== 'active') : save.boardPromises,
       currentRound: 1,
       seasonPlayerStats: {},
       playerCareers: legacy?.careers ?? save.playerCareers,
@@ -1800,16 +1744,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       transferMarket: market,
       jobOffers: [],
       boardTargetPosition: nextManagedClub
-        ? getBoardTarget(nextManagedClub, save.difficulty ?? 'normal', divisionSize(nextWorld, nextManagedClub.division))
+        ? getBoardTarget(nextManagedClub, save.difficulty ?? 'normal', leagueSize(nextWorld, managedId))
         : save.boardTargetPosition,
-      boardCupTargetRound: nextManagedClub ? getBoardCupTarget(nextManagedClub) : save.boardCupTargetRound,
+      boardCupTargetRound:
+        nextManagedClub && getCupCompetition(playingWorld) ? getBoardCupTarget(nextManagedClub) : undefined,
       seasonStartAttributes: nextManagedClub ? snapshotAttributes(nextManagedClub) : {},
       boardRequestsUsed: 0,
       boardRequestsSeason: nextWorld.seasonNumber,
       youthProspects: [],
       youthScoutSeason: undefined,
       youthLastMatchKey: undefined,
-      loanDeals: loanResult.loans,
+      loanDeals: movedTeam ? [] : loanResult.loans,
       transferNegotiations: [],
       lastAiTransferKey: `${nextWorld.seasonNumber}:preseason`,
       roundReview: undefined,
@@ -2026,126 +1971,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     }
 
-    // Promotion play-off: exists once both divisions finish the regular season.
-    // AI clubs play it straight away; the manager plays it on Match Day.
-    const promotionPlayoff = ensurePromotionPlayoff(world);
-    if (promotionPlayoff) {
-      const pf = promotionPlayoff.fixture;
-      const involvesManaged = pf.homeClubId === managedId || pf.awayClubId === managedId;
-      if (!pf.played && !involvesManaged) {
-        const pfHome = clubMap.get(pf.homeClubId)!;
-        const pfAway = clubMap.get(pf.awayClubId)!;
-        ensureAvailable(pfHome);
-        ensureAvailable(pfAway);
-        const pfRes = simulateMatch(pfHome, pfAway, {
-          seed: buildNextFixtureSeed(world.seed, pf),
-          allowDraw: false,
-        });
-        recordPlayed(pf, pfRes);
-      }
-    }
-
-    // Top division: regular season -> Playoffs -> Grand Final -> Champion.
-    // Lower divisions have no playoffs: the table winner is the champion.
-    const allRegularDone = schedule.fixtures.every((f) => f.played);
-    if (managedLeague.division === 1 && allRegularDone && !schedule.playoffs) {
-      const leagueIds = world.clubs
-        .filter((c) => c.division === managedLeague.division)
-        .map((c) => c.id);
-      const standings = computeStandings(leagueIds, schedule.fixtures);
-      schedule.playoffs = generatePlayoffBracket(
-        standings,
-        world.seasonNumber,
-        schedule.totalRegularRounds + 1,
-        leagueFixturePrefix(managedLeague.division),
-      );
-    }
-
-    const simulatePlayoffFixture = (pf: Fixture) => {
-      const pfHome = clubMap.get(pf.homeClubId)!;
-      const pfAway = clubMap.get(pf.awayClubId)!;
-      ensureAvailable(pfHome);
-      ensureAvailable(pfAway);
-      const aiRes = simulateMatch(pfHome, pfAway, {
-        seed: buildNextFixtureSeed(world.seed, pf),
-        allowDraw: false,
-      });
-      recordPlayed(pf, aiRes);
-    };
-
-    if (schedule.playoffs) {
-      const p = schedule.playoffs;
-      // When the regular season just finished (or only an AI club is left in the
-      // bracket), simulate all remaining playoff fixtures so the season can end.
-      if (recordedFixture?.stage === 'playoff_semi') {
-        for (const sf of [p.semi1, p.semi2]) {
-          if (!sf.played) simulatePlayoffFixture(sf);
-        }
-      }
-      if (p.semi1.played && p.semi2.played && !p.final) {
-        schedule.playoffs = advancePlayoffsToFinal(p, schedule.totalRegularRounds + 2);
-      }
-      const managedStillAlive = ((): boolean => {
-        const cur = schedule.playoffs;
-        const final = cur.final;
-        if (!final) {
-          return [cur.semi1, cur.semi2].some(
-            (sf) => !sf.played && (sf.homeClubId === managedId || sf.awayClubId === managedId),
+    // Play-offs of the managed team's class: AI ties are played straight away,
+    // the manager's own matches wait for Match Day.
+    for (let progressed = true; progressed; ) {
+      progressed = false;
+      for (const tie of advancePlayoffs(world)?.ties ?? []) {
+        for (const pf of tie.fixtures) {
+          if (pf.played || pf.homeClubId === managedId || pf.awayClubId === managedId) continue;
+          const pfHome = clubMap.get(pf.homeClubId)!;
+          const pfAway = clubMap.get(pf.awayClubId)!;
+          ensureAvailable(pfHome);
+          ensureAvailable(pfAway);
+          recordPlayed(
+            pf,
+            simulateMatch(pfHome, pfAway, { seed: buildNextFixtureSeed(world.seed, pf), allowDraw: false }),
           );
+          progressed = true;
         }
-        // After a semi-final, the final is still to be played for the managed club.
-        return recordedFixture?.stage !== 'playoff_final' && !final.played &&
-          (final.homeClubId === managedId || final.awayClubId === managedId) &&
-          recordedFixture?.stage === 'playoff_semi';
-      })();
-      if (recordedFixture?.stage === 'regular' || recordedFixture?.stage === 'playoff_semi') {
-        if (!managedStillAlive) {
-          const cur = schedule.playoffs;
-          for (const sf of [cur.semi1, cur.semi2]) {
-            if (!sf.played) simulatePlayoffFixture(sf);
-          }
-          if (cur.semi1.played && cur.semi2.played && !cur.final) {
-            schedule.playoffs = advancePlayoffsToFinal(cur, schedule.totalRegularRounds + 2);
-          }
-          const fin = schedule.playoffs.final;
-          if (fin && !fin.played) simulatePlayoffFixture(fin);
-        }
-      }
-      if (schedule.playoffs.final?.played && schedule.playoffs.final.result) {
-        const fin = schedule.playoffs.final;
-        schedule.playoffs.championClubId =
-          fin.result!.homeGoals > fin.result!.awayGoals ? fin.homeClubId : fin.awayClubId;
-      }
-    }
-
-    // Top division playoffs (when the manager is in another division): run them
-    // with AI results once the regular season is complete. Lower divisions have
-    // no playoffs.
-    for (const comp of getLeagueCompetitions(world)) {
-      if (comp.id === managedLeague.id || comp.division !== 1) continue;
-      const s = comp.schedule;
-      if (!s.fixtures.every((f) => f.played)) continue;
-      if (!s.playoffs) {
-        const compIds = world.clubs.filter((c) => c.division === comp.division).map((c) => c.id);
-        s.playoffs = generatePlayoffBracket(
-          computeStandings(compIds, s.fixtures),
-          world.seasonNumber,
-          s.totalRegularRounds + 1,
-          leagueFixturePrefix(comp.division),
-        );
-      }
-      const p = s.playoffs;
-      for (const sf of [p.semi1, p.semi2]) {
-        if (!sf.played) simulatePlayoffFixture(sf);
-      }
-      if (p.semi1.played && p.semi2.played && !p.final) {
-        s.playoffs = advancePlayoffsToFinal(p, s.totalRegularRounds + 2);
-      }
-      const fin = s.playoffs.final;
-      if (fin && !fin.played) simulatePlayoffFixture(fin);
-      if (s.playoffs.final?.played && s.playoffs.final.result) {
-        const f = s.playoffs.final;
-        s.playoffs.championClubId = f.result!.homeGoals > f.result!.awayGoals ? f.homeClubId : f.awayClubId;
       }
     }
 
@@ -2235,8 +2077,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         )
       : false;
 
-    // Record season history, awards and prize money once the managed division
-    // is decided (Grand Final in Division 1, final table in lower divisions).
+    // Record season history, awards and prize money once the season is decided.
     const history: SeasonHistoryEntry[] = [...(save.seasonHistory ?? [])];
     let confidenceAfterSeason: number | undefined;
     let sackedAfterSeason: boolean | undefined;
@@ -2244,35 +2085,29 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let boardPromiseResults: string[] | undefined;
     let sponsorDealResults: SeasonHistoryEntry['managedSponsorDeals'];
     let sponsorDealNet: number | undefined;
-    const leagueCompsNow = getLeagueCompetitions(world);
+    // The managed team's league first, so it represents its level in the history.
+    const leagueCompsNow = [
+      managedLeague,
+      ...getLeagueCompetitions(world).filter((c) => c.id !== managedLeague.id),
+    ];
     const managedDivision = managedClub?.division ?? 1;
-    const standingsByDivision = new Map(
-      leagueCompsNow.map((comp) => [
-        comp.division,
-        computeStandings(
-          world.clubs.filter((c) => c.division === comp.division).map((c) => c.id),
-          comp.schedule.fixtures,
-        ),
-      ]),
+    const standingsById = new Map(
+      leagueCompsNow.map((comp) => [comp.id, computeStandings(
+        [...new Set(comp.schedule.fixtures.map((f) => f.homeClubId))],
+        comp.schedule.fixtures,
+      )]),
     );
-    const compFinished = (comp: LeagueCompetition) => comp.schedule.fixtures.every((f) => f.played);
-    const compRunnerUp = (comp: LeagueCompetition): string | undefined => {
-      if (comp.division > 1) return standingsByDivision.get(comp.division)?.[1]?.clubId;
-      const final = comp.schedule.playoffs?.final;
-      if (!final?.result) return undefined;
-      return final.result.homeGoals > final.result.awayGoals ? final.awayClubId : final.homeClubId;
+    const champion = seasonDecided(world) ? leagueChampion(world, managedLeague) : undefined;
+    const runnerUpOf = (comp: LeagueCompetition, winner: string): string | undefined => {
+      const final = getPlayoffsCompetition(world)?.ties.find(
+        (t) => t.spec.kind === 'final' && t.winnerId === winner,
+      );
+      if (final) return final.highId === winner ? final.lowId : final.highId;
+      return standingsById.get(comp.id)?.find((r) => r.clubId !== winner)?.clubId;
     };
-    const compChampion = (comp: LeagueCompetition): string | undefined => {
-      if (comp.division > 1) {
-        return compFinished(comp) ? standingsByDivision.get(comp.division)?.[0]?.clubId : undefined;
-      }
-      return comp.schedule.playoffs?.championClubId;
-    };
-    const champion = compChampion(managedLeague);
     if (champion && !history.some((h) => h.seasonNumber === world.seasonNumber)) {
-      const managedComp = leagueCompsNow.find((c) => c.division === managedDivision) ?? managedLeague;
-      const standings = standingsByDivision.get(managedDivision)!;
-      const runnerUp = compRunnerUp(managedComp);
+      const standings = standingsById.get(managedLeague.id)!;
+      const runnerUp = runnerUpOf(managedLeague, champion);
       const managedIndex = standings.findIndex((row) => row.clubId === managedId);
       const managedPosition = managedIndex >= 0 ? managedIndex + 1 : undefined;
       const targetPosition =
@@ -2285,42 +2120,38 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ? isBoardTargetMet(managedPosition, targetPosition)
           : undefined;
       const boardBonus = targetMet !== undefined ? applyBoardBonus(world, managedId, targetMet) : undefined;
-      const spots = TUNING.competition.promotionSpots;
-      const maxDivision = Math.max(...leagueCompsNow.map((c) => c.division));
-      const managedPromoted =
-        managedDivision > 1 && managedPosition !== undefined && managedPosition <= spots;
-      const managedRelegated =
-        managedDivision < maxDivision &&
-        managedPosition !== undefined &&
-        managedPosition > standings.length - spots;
 
-      // Whole-world summary: every division's champion, runner-up and table,
-      // the promoted and relegated clubs, and both cup finalists.
+      // Where the KNKV rules send every team next season.
+      const nextPyramid = concludeSeason(world).next;
+      const movement = (teamId: string): number => {
+        const now = classOfTeam(world.pyramid, teamId);
+        const next = classOfTeam(nextPyramid, teamId);
+        const at = (id: typeof now) => (id ? PYRAMID.findIndex((c) => c.id === id) : PYRAMID.length);
+        return Math.sign(at(now) - at(next));
+      };
+      const managedPromoted = movement(managedId) > 0;
+      const managedRelegated = movement(managedId) < 0;
+
+      // Summary of the group: champion, runner-up and table per level.
       const divisionResults: NonNullable<SeasonHistoryEntry['divisionResults']> = [];
       const tables: NonNullable<SeasonHistoryEntry['tables']> = [];
-      const promotedClubIds: string[] = [];
-      const relegatedClubIds: string[] = [];
       for (const comp of leagueCompsNow) {
-        const rows = standingsByDivision.get(comp.division) ?? [];
-        if (rows.length === 0) continue;
+        const rows = standingsById.get(comp.id) ?? [];
+        if (rows.length === 0 || tables.some((t) => t.division === comp.division)) continue;
         tables.push({
           division: comp.division,
           standings: rows.map((row, idx) => ({ clubId: row.clubId, position: idx + 1, points: row.points })),
         });
-        const divisionChampion = compChampion(comp);
+        const divisionChampion = leagueChampion(world, comp);
         if (!divisionChampion) continue;
         divisionResults.push({
           division: comp.division,
           championClubId: divisionChampion,
-          runnerUpClubId: compRunnerUp(comp),
+          runnerUpClubId: runnerUpOf(comp, divisionChampion),
         });
-        if (!compFinished(comp)) continue;
-        const count = Math.min(spots, rows.length);
-        if (comp.division > 1) promotedClubIds.push(...rows.slice(0, count).map((r) => r.clubId));
-        if (comp.division < maxDivision) {
-          relegatedClubIds.push(...rows.slice(rows.length - count).map((r) => r.clubId));
-        }
       }
+      const promotedClubIds = world.clubs.filter((c) => movement(c.id) > 0).map((c) => c.id);
+      const relegatedClubIds = world.clubs.filter((c) => movement(c.id) < 0).map((c) => c.id);
       const cupNow = getCupCompetition(world);
       const cupFinal = cupNow?.cup.rounds[cupNow.cup.rounds.length - 1]?.fixtures[0];
       const cupRunnerUpClubId =
@@ -2408,8 +2239,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             : continentalFinal.homeClubId
           : undefined;
       // Manager season record: targets, trophies, promotion and new job offers from bigger clubs.
-      const managedDivisionChampion = standingsByDivision.get(managedDivision)?.[0]?.clubId;
-      const leagueTitle = managedDivision === 1 ? champion === managedId : managedDivisionChampion === managedId;
+      const leagueTitle = champion === managedId;
       const cupWin = cupNow?.cup.winnerClubId === managedId;
       const continentalWin = continentalWinnerClubId === managedId;
       const superCupWin = superCupWinnerClubId === managedId;
@@ -2422,7 +2252,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         superCupWin,
         promoted: managedPromoted,
       });
-      nextJobOffers = sackedAfterSeason ? [] : generateJobOffers(nextManagerCareer, world, managedId);
+      nextJobOffers = generateJobOffers(nextManagerCareer, world, managedId, { sacked: sackedAfterSeason });
       // Season top scorers with names, for the all-time records.
       const scorerLookup = new Map<string, { name: string; clubName: string }>();
       for (const c of world.clubs) {
@@ -2491,25 +2321,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         managedSponsorDeals: sponsorDealResults,
         managedSponsorDealNet: sponsorDealNet,
       });
-      // Prize money by final league position for every division.
+      // Prize money by final league position in every league of the group.
       for (const comp of leagueCompsNow) {
-        applySeasonPrizeMoney(world, standingsByDivision.get(comp.division)!, comp.division);
+        applySeasonPrizeMoney(world, standingsById.get(comp.id)!, comp.division);
       }
     }
-    // When the promotion play-off is decided later, update the saved season entry.
-    patchHistoryWithPlayoff(history, world, world.seasonNumber, managedId);
 
     // Summary of this round for the Dashboard: results, injuries, training and wages.
     const finalManagedClub = world.clubs.find((c) => c.id === managedId);
     const reviewTarget =
       save.boardTargetPosition ??
-      (managedClub ? getBoardTarget(managedClub, save.difficulty ?? 'normal', divisionSize(world, managedDivision)) : 1);
+      (managedClub ? getBoardTarget(managedClub, save.difficulty ?? 'normal', leagueSize(world, managedId)) : 1);
     // Review results: the managed division's round plus cup matches (not other divisions).
     const managedLeagueIds = new Set(schedule.fixtures.map((f) => f.id));
-    if (schedule.playoffs) {
-      managedLeagueIds.add(schedule.playoffs.semi1.id);
-      managedLeagueIds.add(schedule.playoffs.semi2.id);
-      if (schedule.playoffs.final) managedLeagueIds.add(schedule.playoffs.final.id);
+    for (const tie of getPlayoffsCompetition(world)?.ties ?? []) {
+      for (const f of tie.fixtures) managedLeagueIds.add(f.id);
     }
     const cupRoundForReview =
       recordedFixture?.stage === 'cup'
@@ -2572,7 +2398,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       sponsorDealNet,
     };
 
-    const nextRoundValue = Math.min(schedule.totalRegularRounds + 2, targetRound + 1);
+    // Play-offs add at most seven rounds after the regular season.
+    const nextRoundValue = Math.min(schedule.totalRegularRounds + 7, targetRound + 1);
     const nextLoanDeals = tickLoanMinutes(save.loanDeals ?? [], managedId, simulatedResults);
     // Winter break: once the first half of the league is played, everyone rests.
     let nextCalendar = seasonCalendar(save);
@@ -2713,17 +2540,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!save) return 1;
     const club = save.world.clubs.find((c) => c.id === save.managedClubId);
     if (!club) return 1;
-    return save.boardTargetPosition ?? getBoardTarget(club, save.difficulty ?? 'normal', divisionSize(save.world, club.division));
+    return save.boardTargetPosition ?? getBoardTarget(club, save.difficulty ?? 'normal', leagueSize(save.world, club.id));
   },
 
-  getStandings: (division) => {
+  getStandings: (competitionId) => {
     const save = get().activeSave;
     if (!save) return [];
-    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
-    const targetDivision = division ?? club?.division ?? 1;
     const comp =
-      getDivisionCompetition(save.world, targetDivision) ?? getLeagueForClub(save.world, save.managedClubId);
-    const ids = save.world.clubs.filter((c) => c.division === targetDivision).map((c) => c.id);
+      getLeagueCompetitions(save.world).find((c) => c.id === competitionId) ??
+      getLeagueForClub(save.world, save.managedClubId);
+    const ids = [...new Set(comp.schedule.fixtures.map((f) => f.homeClubId))];
     return computeStandings(ids, comp.schedule.fixtures);
   },
 }));

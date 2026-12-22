@@ -1,12 +1,12 @@
 import { TUNING } from '../../engine';
 import {
+  levelName,
   boardTargetLabel,
   buildClubSeasonRecords,
   buildManagerTrophyCase,
   createManagerCareer,
   cupTargetLabel,
   getCupCompetition,
-  getLeagueCompetitions,
   managerWinRate,
 } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
@@ -25,12 +25,8 @@ export function HistoryView() {
   const clubMap = new Map(
     [...activeSave.world.clubs, ...(activeSave.world.internationalClubs ?? [])].map((c) => [c.id, c]),
   );
-  const leagueComps = getLeagueCompetitions(activeSave.world);
   const cupComp = getCupCompetition(activeSave.world);
-  const divisionName = (division?: number) =>
-    division === undefined
-      ? '—'
-      : (leagueComps.find((c) => c.division === division)?.name ?? `Division ${division}`);
+  const divisionName = (division?: number) => (division === undefined ? '—' : levelName(division));
   const cupTargetLabelFor = (round?: number) =>
     round === undefined || !cupComp
       ? '—'

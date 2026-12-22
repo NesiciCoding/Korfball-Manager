@@ -1,4 +1,7 @@
-import { clamp } from '../rng';
+import { clamp, SeededRng } from '../rng';
+import { classOfTeam, teamName } from '../generator/pyramidWorld';
+import { CAREER_RANK, economyLevel } from './pyramid/levels';
+import { PYRAMID, type ClassId } from './pyramid/structure';
 import { TUNING } from '../tuning';
 import type { LeagueWorld } from '../types';
 
@@ -25,6 +28,8 @@ export interface JobOffer {
   division: number;
   tier: number;
   seasonNumber: number;
+  classId: ClassId;
+  className: string;
 }
 
 export type ManagerMatchOutcome = 'win' | 'draw' | 'loss';
@@ -109,36 +114,50 @@ export function managerWinRate(record: ManagerCareerRecord): number {
   return record.matches > 0 ? record.wins / record.matches : 0;
 }
 
+/** Career rank of the class the team plays in now. */
+function rankOfTeam(world: LeagueWorld, teamId: string): number {
+  const classId = classOfTeam(world.pyramid, teamId);
+  return classId ? CAREER_RANK[classId] : 1;
+}
+
 /**
- * Finds bigger clubs that offer the manager a job at the end of a season.
- * A club must play in the same or a higher division, have a higher strength tier
- * than the current club, and accept the manager's reputation (the bigger the step
- * up, the higher the reputation needed). Returns at most maxJobOffers clubs.
+ * Jobs on offer at the end of a season, anywhere in the pyramid. A manager with
+ * enough reputation gets offers one or two career steps up. A sacked manager is
+ * offered jobs below the old one. The new job starts next season.
  */
 export function generateJobOffers(
   record: ManagerCareerRecord,
   world: LeagueWorld,
-  currentClubId: string,
+  currentTeamId: string,
+  options: { sacked?: boolean } = {},
 ): JobOffer[] {
-  const current = world.clubs.find((c) => c.id === currentClubId);
-  if (!current) return [];
   const m = TUNING.manager;
-  return world.clubs
-    .filter(
-      (club) =>
-        club.id !== current.id &&
-        club.tier > current.tier &&
-        club.division <= current.division &&
-        record.reputation >=
-          m.offerReputationBase + (club.tier - current.tier) * m.offerReputationPerTierDiff,
-    )
-    .sort((a, b) => b.tier - a.tier || a.division - b.division || a.name.localeCompare(b.name))
-    .slice(0, m.maxJobOffers)
-    .map((club) => ({
-      clubId: club.id,
-      clubName: club.name,
-      division: club.division,
-      tier: club.tier,
+  const current = rankOfTeam(world, currentTeamId);
+  const currentClub = world.pyramid.teams.find((t) => t.id === currentTeamId)?.clubId;
+  const eligible = PYRAMID.filter((c) => {
+    const rank = CAREER_RANK[c.id];
+    if (options.sacked) return rank === Math.max(1, current - 1) || rank === Math.max(1, current - 2);
+    return (
+      rank > current &&
+      rank <= current + 2 &&
+      record.reputation >= m.offerReputationBase + rank * m.offerReputationPerRank
+    );
+  }).sort((a, b) => CAREER_RANK[b.id] - CAREER_RANK[a.id]);
+  const rng = new SeededRng((world.seed ^ Math.imul(world.seasonNumber, 0x6c078965)) >>> 0);
+  const teams = new Map(world.pyramid.teams.map((t) => [t.id, t]));
+  const offers: JobOffer[] = [];
+  for (const c of rng.shuffle([...eligible]).slice(0, m.maxJobOffers)) {
+    const ids = world.pyramid.poules[c.id].flat().filter((id) => teams.get(id)!.clubId !== currentClub);
+    const team = teams.get(rng.pick(ids))!;
+    offers.push({
+      clubId: team.id,
+      clubName: teamName(team),
+      division: economyLevel(c.id),
+      tier: Math.max(1, Math.min(5, Math.round((team.strength - 54) / 4.5))),
       seasonNumber: world.seasonNumber,
-    }));
+      classId: c.id,
+      className: c.name,
+    });
+  }
+  return offers.sort((a, b) => CAREER_RANK[b.classId] - CAREER_RANK[a.classId]);
 }

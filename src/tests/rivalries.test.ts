@@ -12,9 +12,7 @@ import {
   rivalName,
   simulateMatch,
 } from '../engine';
-import type { Club, LeagueWorld, PlayerAttributes } from '../engine';
-import { migrateSave, SAVE_VERSION } from '../state/persistence';
-import type { SaveGameData } from '../state/persistence';
+import type { LeagueWorld } from '../engine';
 
 function plainWorld(world: LeagueWorld): LeagueWorld {
   const copy = structuredClone(world);
@@ -22,28 +20,6 @@ function plainWorld(world: LeagueWorld): LeagueWorld {
   return copy;
 }
 
-function makeSave(world: LeagueWorld, club: Club): SaveGameData {
-  return {
-    id: 'save-rivalry-test',
-    name: 'Rivalry Test',
-    managerName: 'Coach',
-    managedClubId: club.id,
-    currentRound: 1,
-    updatedAt: new Date().toISOString(),
-    version: 16,
-    world,
-    seasonPlayerStats: {},
-    matchSummaries: {},
-    seasonHistory: [],
-    transferMarket: [],
-    difficulty: 'normal',
-    boardTargetPosition: 5,
-    boardCupTargetRound: 2,
-    boardConfidence: 60,
-    sacked: false,
-    seasonStartAttributes: {} as Record<string, PlayerAttributes>,
-  };
-}
 
 describe('Rivalries and derby matches', () => {
   it('pairs every club with one local rival deterministically', () => {
@@ -152,18 +128,4 @@ describe('Rivalries and derby matches', () => {
     }
   });
 
-  it('migrates old saves with local rivals for every club', () => {
-    const world = generateLeagueWorld(505);
-    const club = world.clubs[0]!;
-    const save = makeSave(world, club);
-    for (const c of save.world.clubs) delete c.rivalClubId;
-    const migrated = migrateSave(save);
-    expect(migrated.version).toBe(SAVE_VERSION);
-    for (const c of migrated.world.clubs) {
-      expect(c.rivalClubId).toBeDefined();
-      expect(c.rivalClubId).not.toBe(c.id);
-      const rival = migrated.world.clubs.find((x) => x.id === c.rivalClubId)!;
-      expect(rival.rivalClubId).toBe(c.id);
-    }
-  });
 });

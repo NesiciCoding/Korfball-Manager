@@ -10,7 +10,7 @@ import {
   TUNING,
 } from '../engine';
 import type { Club, Player, PlayerAttributes } from '../engine';
-import { migrateSave, SAVE_VERSION } from '../state/persistence';
+import { SAVE_VERSION } from '../state/persistence';
 import type { SaveGameData } from '../state/persistence';
 import { useGameStore } from '../state/gameStore';
 
@@ -134,22 +134,6 @@ describe('Player contracts', () => {
     expect(renewedAtAi).toBeGreaterThan(0);
     // Released players are on the market or at a new club, never left without a contract.
     expect(transferMarket.every((l) => l.player.id.length > 0)).toBe(true);
-  });
-
-  it('migrates older saves by giving every player a contract', () => {
-    const world = generateLeagueWorld(12);
-    for (const club of world.clubs) {
-      for (const p of club.roster) delete p.contractEnd;
-    }
-    const legacySave = makeSave(world, world.clubs[0]!);
-    const migrated = migrateSave({ ...legacySave, version: 8 });
-    expect(migrated.version).toBe(SAVE_VERSION);
-    for (const club of migrated.world.clubs) {
-      for (const p of club.roster) {
-        expect(p.contractEnd).toBeDefined();
-        expect(p.contractEnd!).toBeGreaterThan(migrated.world.seasonNumber);
-      }
-    }
   });
 
   it('renews a managed player through the store and sets contracts for new signings', async () => {

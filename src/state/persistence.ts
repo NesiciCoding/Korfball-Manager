@@ -1,7 +1,6 @@
 import type {
   BoardPromise,
   BoardRequestRecord,
-  Competition,
   DifficultyId,
   InjuryReport,
   JobOffer,
@@ -11,7 +10,6 @@ import type {
   PlayerAttributes,
   PlayerMatchStats,
   SeasonHistoryEntry,
-  SeasonSchedule,
   TeamMatchStats,
   TrainingGain,
   TransferListing,
@@ -23,34 +21,9 @@ import type {
 import type { RoundConditions } from '../engine';
 import type { ClubLegend, CoachingStyleId, PlayerLegacy } from '../engine';
 import type { PlayerRole, SquadViewId } from '../engine';
-import {
-  buildDefaultTactics,
-  CLUB_TEMPLATES,
-  computeRivalPairs,
-  createFans,
-  createVenue,
-  TUNING,
-  createClubRoster,
-  createManagerCareer,
-  defaultBudgetForTier,
-  divisionCompetitionId,
-  generateContinentalCup,
-  generateCup,
-  generateInternationalClubs,
-  generateDoubleRoundRobin,
-  generateTransferMarket,
-  getBoardCupTarget,
-  getLeagueCompetitions,
-  leagueFixturePrefix,
-  LEAGUE_DEFAULTS,
-  listCompetitionFixtures,
-  payCupPrize,
-  SECOND_DIVISION_NAME,
-  SeededRng,
-  selectContinentalParticipants,
-} from '../engine';
 
-export const SAVE_VERSION = 18;
+/** Version 19 put the career on the Dutch indoor pyramid. Older saves cannot be loaded. */
+export const SAVE_VERSION = 19;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -235,6 +208,8 @@ export interface SaveGameData {
   name: string;
   managerName: string;
   managedClubId: string;
+  /** Team the manager takes over at the start of next season. */
+  pendingTeamId?: string;
   currentRound: number;
   updatedAt: string;
   version: number;
@@ -390,225 +365,15 @@ export async function getSaveGame(id: string): Promise<SaveGameData | null> {
     const req = tx.objectStore(STORE_SAVES).get(id);
     req.onsuccess = () => {
       const raw = (req.result as SaveGameData | undefined) ?? null;
-      resolve(raw ? migrateSave(raw) : null);
+      resolve(raw && isSupportedSave(raw) ? raw : null);
     };
     req.onerror = () => reject(req.error ?? new Error('Failed to read save game'));
   });
 }
 
-type LegacyWorld = LeagueWorld & { schedule?: SeasonSchedule };
-
-/** Fills in new fields on older saves so they keep loading after updates. */
-export function migrateSave(save: SaveGameData): SaveGameData {
-  const rawWorld = save.world as LegacyWorld;
-  // Save v4 moved the league schedule into a list of competitions.
-  const rawCompetitions: Competition[] = Array.isArray(rawWorld.competitions)
-    ? rawWorld.competitions
-    : rawWorld.schedule
-      ? [
-          {
-            id: 'league',
-            name: rawWorld.name,
-            kind: 'league',
-            division: 1,
-            seasonNumber: rawWorld.seasonNumber,
-            schedule: rawWorld.schedule,
-          },
-        ]
-      : [];
-  // Save v6 added divisions: every league competition knows its division level.
-  // Save v7: only the top division has playoffs, so lower divisions drop theirs.
-  const competitions: Competition[] = rawCompetitions.map((c) => {
-    if (c.kind !== 'league') return c;
-    const division = c.division ?? 1;
-    if (division <= 1) return { ...c, division };
-    const { playoffs: _playoffs, ...schedule } = c.schedule;
-    return { ...c, division, schedule };
-  });
-  const { schedule: _legacySchedule, ...worldWithoutLegacy } = rawWorld;
-
-  // Save v9 added player contracts. Older saves get varied end seasons from the current season.
-  const currentSeason = rawWorld.seasonNumber ?? 1;
-  const clubs = rawWorld.clubs.map((club, clubIdx) => ({
-    ...club,
-    budget: club.budget ?? defaultBudgetForTier(club.tier),
-    trainingFocus: club.trainingFocus ?? 'balanced',
-    facilityLevel: club.facilityLevel ?? 1,
-    // Save v18 added venues and fans. The old facility level stays the rental hall level.
-    venue: club.venue ?? createVenue(),
-    fans: club.fans ?? createFans(club.tier),
-    division: club.division ?? 1,
-    culture: club.culture ?? CLUB_TEMPLATES.find((t) => t.name === club.name)?.culture,
-    ticketPriceId: club.ticketPriceId ?? 'standard',
-    sponsorDeals: club.sponsorDeals ?? [],
-    academyLevel: club.academyLevel ?? 1,
-    staff: club.staff ?? [],
-    rivalClubId: club.rivalClubId,
-    roster: club.roster.map((player, playerIdx) => ({
-      ...player,
-      contractEnd:
-        player.contractEnd ??
-        currentSeason + TUNING.contracts.initialMinYears - 1 + ((clubIdx + playerIdx) % Math.max(1, TUNING.contracts.initialMaxYears - TUNING.contracts.initialMinYears + 1)),
-    })),
-  }));
-
-  const world: LeagueWorld = {
-    ...worldWithoutLegacy,
-    competitions,
-    clubs,
-  };
-
-  // Save v6 added Division 2. Older saves get 10 new clubs and a Division 2 schedule.
-  if (!world.competitions.some((c) => c.kind === 'league' && c.division === 2)) {
-    let division2Clubs = world.clubs.filter((c) => c.division === 2);
-    if (division2Clubs.length === 0) {
-      // Old saves only had Division 1 clubs: add clubs from the unused templates.
-      const existingNames = new Set(world.clubs.map((c) => c.name));
-      const pool = CLUB_TEMPLATES.filter((t) => !existingNames.has(t.name)).slice(0, LEAGUE_DEFAULTS.CLUB_COUNT);
-      const rng = new SeededRng((world.seed ^ (world.seasonNumber * 2246822519) ^ 0xd1f2) >>> 0);
-      const existingIds = new Set(world.clubs.map((c) => c.id));
-      let nextNumber = world.clubs.length + 1;
-      for (const tpl of pool) {
-        let clubId = `club-${nextNumber++}`;
-        while (existingIds.has(clubId)) clubId = `club-${nextNumber++}`;
-        existingIds.add(clubId);
-        const roster = createClubRoster(rng, clubId, tpl.tier, tpl.culture);
-        world.clubs.push({
-          id: clubId,
-          name: tpl.name,
-          identity: { ...tpl.identity },
-          tier: tpl.tier,
-          division: 2,
-          roster,
-          defaultTactics: buildDefaultTactics(roster),
-          budget: defaultBudgetForTier(tpl.tier),
-          trainingFocus: 'balanced',
-          culture: tpl.culture,
-        });
-      }
-      division2Clubs = world.clubs.filter((c) => c.division === 2);
-    }
-    if (division2Clubs.length >= 2) {
-      world.competitions.push({
-        id: divisionCompetitionId(2),
-        name: SECOND_DIVISION_NAME,
-        kind: 'league',
-        division: 2,
-        seasonNumber: world.seasonNumber,
-        schedule: generateDoubleRoundRobin(
-          division2Clubs.map((c) => c.id),
-          world.seasonNumber,
-          leagueFixturePrefix(2),
-        ),
-      });
-    }
-  }
-
-  // Saves before v17 did not store a local rival per club.
-  const rivalPairs = computeRivalPairs(world.clubs);
-  for (const club of world.clubs) {
-    if (!club.rivalClubId || !world.clubs.some((c) => c.id === club.rivalClubId)) {
-      club.rivalClubId = rivalPairs[club.id];
-    }
-  }
-
-  // Saves without a cup, or an old cup that has not started yet, get a fresh draw
-  // with all current clubs. A cup that is already underway is kept as it is.
-  const cupComp = world.competitions.find((c) => c.kind === 'cup');
-  const cupStarted =
-    cupComp?.kind === 'cup' && cupComp.cup.rounds.some((r) => r.fixtures.some((f) => f.played));
-  if (!cupComp || !cupStarted) {
-    const leagueRounds = getLeagueCompetitions(world)[0]?.schedule.totalRegularRounds ?? 18;
-    const freshCup = generateCup(
-      world.clubs,
-      world.seasonNumber,
-      leagueRounds,
-      new SeededRng((world.seed ^ (world.seasonNumber * 32452843) ^ 0xc0ffee) >>> 0),
-    );
-    world.competitions = cupComp
-      ? world.competitions.map((c) => (c.id === cupComp.id ? freshCup : c))
-      : [...world.competitions, freshCup];
-  }
-  // Cup round prizes: old saves did not pay rounds that are already complete,
-  // so mark those rounds as paid to avoid a back payment.
-  for (const comp of world.competitions) {
-    if (comp.kind !== 'cup') continue;
-    const stage = comp.cup;
-    stage.playInRound = stage.playInRound ?? stage.rounds[0]?.name === 'Play-in';
-    stage.paidRounds =
-      stage.paidRounds ??
-      stage.rounds
-        .filter((r) => r.round < stage.totalRounds && r.fixtures.every((f) => f.played))
-        .map((r) => r.round);
-  }
-  // Pay a cup prize that an older save did not pay yet (the cup is already decided).
-  const decidedCup = world.competitions.find((c) => c.kind === 'cup');
-  if (decidedCup) payCupPrize(world, decidedCup);
-
-  // Save v11 added the Continental Cup and international guest clubs. Older saves
-  // get the guest clubs and, before the first match of a season, a fresh draw.
-  if (!world.internationalClubs || world.internationalClubs.length < 2) {
-    world.internationalClubs = generateInternationalClubs(world.seed);
-  }
-  const seasonStarted =
-    (save.currentRound ?? 1) > 1 || world.competitions.some((c) => listCompetitionFixtures(c).some((f) => f.played));
-  if (!world.competitions.some((c) => c.kind === 'continental_cup') && !seasonStarted) {
-    const leagueRounds = getLeagueCompetitions(world)[0]?.schedule.totalRegularRounds ?? 18;
-    world.competitions.push(
-      generateContinentalCup(
-        selectContinentalParticipants(world),
-        world.internationalClubs.map((c) => c.id),
-        world.seasonNumber,
-        leagueRounds,
-        new SeededRng((world.seed ^ (world.seasonNumber * 49979687)) >>> 0),
-      ),
-    );
-  }
-
-  const managedClub = world.clubs.find((c) => c.id === save.managedClubId);
-  const migrated: SaveGameData = {
-    ...save,
-    version: SAVE_VERSION,
-    difficulty: save.difficulty ?? 'normal',
-    boardCupTargetRound:
-      save.boardCupTargetRound ?? (managedClub ? getBoardCupTarget(managedClub) : undefined),
-    boardConfidence: save.boardConfidence ?? TUNING.economy.confidenceStart,
-    sacked: save.sacked ?? false,
-    onboarding: save.onboarding ?? { squadViewed: true, tacticsSaved: true, firstMatchPlayed: true },
-    seasonStartAttributes: save.seasonStartAttributes ?? {},
-    seasonHistory: (save.seasonHistory ?? []).map((entry) => ({ ...entry })),
-    transferMarket: save.transferMarket ?? [],
-    seasonPlayerStats: save.seasonPlayerStats ?? {},
-    matchSummaries: save.matchSummaries ?? {},
-    // Save v10 added the manager career record, reputation and job offers.
-    managerCareer: save.managerCareer
-      ? { ...save.managerCareer, continentalWins: save.managerCareer.continentalWins ?? 0 }
-      : {
-          ...createManagerCareer(managedClub?.tier ?? 1),
-          seasons: (save.seasonHistory ?? []).length,
-        },
-    jobOffers: save.jobOffers ?? [],
-    boardRequests: save.boardRequests ?? [],
-    boardPromises: save.boardPromises ?? [],
-    boardRequestsSeason: save.boardRequestsSeason ?? world.seasonNumber,
-    boardRequestsUsed:
-      save.boardRequestsUsed ??
-      (save.boardRequests ?? []).filter((r) => r.seasonNumber === world.seasonNumber).length,
-    youthProspects: save.youthProspects ?? [],
-    youthScoutSeason: save.youthScoutSeason,
-    youthLastMatchKey: save.youthLastMatchKey,
-    transferNegotiations: save.transferNegotiations ?? [],
-    loanDeals: save.loanDeals ?? [],
-    lastAiTransferKey: save.lastAiTransferKey,
-    world,
-  };
-  if (!migrated.transferMarket || migrated.transferMarket.length === 0) {
-    migrated.transferMarket = generateTransferMarket(
-      migrated.world,
-      new SeededRng((migrated.world.seed ^ (migrated.world.seasonNumber * 104729)) >>> 0),
-    );
-  }
-  return migrated;
+/** True for saves of the current format. */
+export function isSupportedSave(save: Partial<SaveGameData>): boolean {
+  return (save.version ?? 0) >= SAVE_VERSION && Boolean(save.world?.pyramid);
 }
 
 export async function deleteSaveGame(id: string): Promise<void> {
@@ -668,67 +433,30 @@ export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameD
     if (!parsed.id || !parsed.managerName || !parsed.managedClubId || !parsed.world) {
       return { ok: false, error: 'Missing required save fields (id, managerName, managedClubId, world).' };
     }
-    const rawWorld = parsed.world as LegacyWorld;
-    if (!Array.isArray(rawWorld.clubs) || rawWorld.clubs.length < 4) {
+    if (!isSupportedSave(parsed)) {
+      return { ok: false, error: 'This save is from an older version of the game. Start a new career.' };
+    }
+    const world = parsed.world;
+    if (!Array.isArray(world.clubs) || world.clubs.length < 4) {
       return { ok: false, error: 'Save world has an invalid club list.' };
     }
-    // Old saves (v3 and below) have world.schedule; new saves have world.competitions.
-    const hasLegacySchedule = Boolean(rawWorld.schedule && Array.isArray(rawWorld.schedule.fixtures));
-    const hasCompetitions =
-      Array.isArray(rawWorld.competitions) &&
-      rawWorld.competitions.length > 0 &&
-      rawWorld.competitions.some((c) => c && c.kind === 'league' && c.schedule && Array.isArray(c.schedule.fixtures)) &&
-      rawWorld.competitions.every((c) => {
-        if (!c) return false;
-        if (c.kind === 'cup' || c.kind === 'continental_cup') return Boolean(c.cup && Array.isArray(c.cup.rounds));
-        if (c.kind === 'supercup' || c.kind === 'promotion_playoff') return Boolean(c.fixture);
-        return Boolean(c.schedule && Array.isArray(c.schedule.fixtures));
-      });
-    if (!hasLegacySchedule && !hasCompetitions) {
+    if (!Array.isArray(world.competitions) || !world.competitions.some((c) => c?.kind === 'league')) {
       return { ok: false, error: 'Save world is missing schedule fixtures.' };
     }
-    if (rawWorld.clubs.some((c) => !Array.isArray(c.roster))) {
+    if (world.clubs.some((c) => !Array.isArray(c.roster))) {
       return { ok: false, error: 'Save world has a club with an invalid roster.' };
     }
-    const normalized: SaveGameData = migrateSave({
-      id: parsed.id,
-      name: parsed.name ?? `${parsed.managerName} Career`,
-      managerName: parsed.managerName,
-      managedClubId: parsed.managedClubId,
-      currentRound: typeof parsed.currentRound === 'number' ? parsed.currentRound : 1,
-      updatedAt: new Date().toISOString(),
-      version: parsed.version ?? 1,
-      world: parsed.world,
-      coachingStyle: parsed.coachingStyle,
-      answeredMedia: parsed.answeredMedia,
-      playerCareers: parsed.playerCareers,
-      clubLegends: parsed.clubLegends,
-      seasonPlayerStats: parsed.seasonPlayerStats ?? {},
-      matchSummaries: parsed.matchSummaries ?? {},
-      seasonHistory: parsed.seasonHistory ?? [],
-      transferMarket: parsed.transferMarket ?? [],
-      difficulty: parsed.difficulty,
-      boardTargetPosition: parsed.boardTargetPosition,
-      boardCupTargetRound: parsed.boardCupTargetRound,
-      boardConfidence: parsed.boardConfidence,
-      sacked: parsed.sacked,
-      seasonStartAttributes: parsed.seasonStartAttributes,
-      onboarding: parsed.onboarding,
-      roundReview: parsed.roundReview,
-      managerCareer: parsed.managerCareer,
-      jobOffers: parsed.jobOffers,
-      boardRequests: parsed.boardRequests,
-      boardPromises: parsed.boardPromises,
-      boardRequestsSeason: parsed.boardRequestsSeason,
-      boardRequestsUsed: parsed.boardRequestsUsed,
-      youthProspects: parsed.youthProspects,
-      youthScoutSeason: parsed.youthScoutSeason,
-      youthLastMatchKey: parsed.youthLastMatchKey,
-      transferNegotiations: parsed.transferNegotiations,
-      loanDeals: parsed.loanDeals,
-      lastAiTransferKey: parsed.lastAiTransferKey,
-    });
-    return { ok: true, data: normalized };
+    return {
+      ok: true,
+      data: {
+        ...(parsed as SaveGameData),
+        name: parsed.name ?? `${parsed.managerName} Career`,
+        currentRound: typeof parsed.currentRound === 'number' ? parsed.currentRound : 1,
+        updatedAt: new Date().toISOString(),
+        seasonPlayerStats: parsed.seasonPlayerStats ?? {},
+        matchSummaries: parsed.matchSummaries ?? {},
+      },
+    };
   } catch (err) {
     return {
       ok: false,

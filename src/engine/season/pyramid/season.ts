@@ -118,7 +118,12 @@ export function createPyramid(
   const reservePlaces = PYRAMID.filter((c) => c.ladder === 'reserve').reduce((n, c) => n + classSize(c.id), 0);
   const reserves = clubs.map((c) => add(c, 'reserve', 2, 8));
   reserves.push(...clubs.slice(0, reservePlaces - clubs.length).map((c) => add(c, 'reserve', 3, 16)));
-  fillLadder('reserve', ordered(reserves));
+  // Rule 4: the reserve Korfbal League starts with the second teams of the League clubs.
+  const leagueReserves = new Set(members.kl.map((id) => `${id}-reserve-2`));
+  fillLadder('reserve', [
+    ...reserves.filter((id) => leagueReserves.has(id)),
+    ...ordered(reserves.filter((id) => !leagueReserves.has(id))),
+  ]);
 
   for (const [category, total] of Object.entries(POOL) as Array<['u19' | 'u17' | 'u15', number]>) {
     const first = clubs.slice(0, Math.min(total, clubs.length)).map((c) => add(c, category, 1, 0));
@@ -141,14 +146,39 @@ export function createPyramid(
   return { season: 1, teams, poules: drawAll(members, teams, rng) };
 }
 
-/** Fixtures of one poule: everyone plays everyone home and away. */
-function playPoule(state: PyramidState, ids: readonly string[], play: PlayMatch): PouleRow[] {
-  const matches: PouleMatch[] = generateDoubleRoundRobin(ids, state.season).fixtures.map((f) => ({
-    homeId: f.homeClubId,
-    awayId: f.awayClubId,
-    ...play(state.teams.get(f.homeClubId)!, state.teams.get(f.awayClubId)!, true),
-  }));
+/** Fixtures of one poule: everyone plays everyone home and away, up to a round. */
+function playPoule(
+  state: PyramidState,
+  ids: readonly string[],
+  play: PlayMatch,
+  untilRound = Number.POSITIVE_INFINITY,
+): PouleRow[] {
+  const matches: PouleMatch[] = generateDoubleRoundRobin(ids, state.season)
+    .fixtures.filter((f) => f.round <= untilRound)
+    .map((f) => ({
+      homeId: f.homeClubId,
+      awayId: f.awayClubId,
+      ...play(state.teams.get(f.homeClubId)!, state.teams.get(f.awayClubId)!, true),
+    }));
   return rankPoule(ids, matches);
+}
+
+/** Each poule has its own random stream, so a table looks the same every time it is shown. */
+function pouleRng(seed: number, classId: ClassId, poule: number): SeededRng {
+  let hash = seed ^ 0x2545f491;
+  for (const ch of `${classId}:${poule}`) hash = Math.imul(hash ^ ch.charCodeAt(0), 0x85ebca6b);
+  return new SeededRng(hash >>> 0);
+}
+
+/** Table of a background poule after a number of rounds, as the season end will see it. */
+export function pouleTable(
+  state: PyramidState,
+  seed: number,
+  classId: ClassId,
+  poule: number,
+  untilRound?: number,
+): PouleRow[] {
+  return playPoule(state, state.poules[classId][poule]!, quickResult(pouleRng(seed, classId, poule)), untilRound);
 }
 
 /** Results that were already decided on the court. */
@@ -163,22 +193,25 @@ export interface FixedResults {
 export function simulatePyramidSeason(
   state: PyramidState,
   seed: number,
-  play: PlayMatch = quickResult(new SeededRng(seed)),
+  play?: PlayMatch,
   fixed: FixedResults = {},
 ): PyramidSeasonResult {
   const rng = new SeededRng((seed ^ 0x5eed) >>> 0);
+  const fallback = play ?? quickResult(rng);
   const teams = state.teams;
   const team = (id: string) => teams.get(id)!;
 
   const tables = {} as ClassTables;
   for (const c of PYRAMID) {
     tables[c.id] = state.poules[c.id].map(
-      (ids, poule) => fixed.tables?.[c.id]?.[poule] ?? playPoule(state, ids, play),
+      (ids, poule) =>
+        fixed.tables?.[c.id]?.[poule] ??
+        (play ? playPoule(state, ids, play) : pouleTable(state, seed, c.id, poule)),
     );
   }
 
   const single = (home: string, away: string): string => {
-    const r = play(team(home), team(away), false);
+    const r = fallback(team(home), team(away), false);
     return r.homeGoals > r.awayGoals ? home : away;
   };
   const at = (classId: ClassId, poule: number, position: number) => tables[classId][poule]![position - 1]!.teamId;

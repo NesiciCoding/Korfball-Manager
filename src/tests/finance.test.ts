@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   TICKET_PRICE_OPTIONS,
-  TUNING,
   applyRoundEconomy,
   evaluateSponsorDeals,
   facilityUpkeep,
@@ -14,7 +13,7 @@ import {
   ticketPriceOption,
 } from '../engine';
 import type { Club, LeagueWorld, PlayerAttributes } from '../engine';
-import { migrateSave, SAVE_VERSION } from '../state/persistence';
+import { SAVE_VERSION } from '../state/persistence';
 import type { SaveGameData } from '../state/persistence';
 import { useGameStore } from '../state/gameStore';
 
@@ -239,21 +238,4 @@ describe('Sponsor deals, ticket pricing and budget report', () => {
     );
   });
 
-  it('migrates old saves with default ticket price and sponsor deals', () => {
-    const world = generateLeagueWorld(909);
-    const club = world.clubs[0]!;
-    const save = makeSave(world, club);
-    for (const c of save.world.clubs) {
-      delete c.ticketPriceId;
-      delete c.sponsorDeals;
-    }
-    save.version = 12;
-    const migrated = migrateSave(save);
-    expect(migrated.version).toBe(SAVE_VERSION);
-    for (const c of migrated.world.clubs) {
-      expect(c.ticketPriceId).toBe('standard');
-      expect(c.sponsorDeals).toEqual([]);
-    }
-    expect(TUNING.finance.facilityUpkeepPerLevel).toBeGreaterThan(0);
-  });
 });

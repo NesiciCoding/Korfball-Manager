@@ -11,17 +11,29 @@ import {
   getLeagueForClub,
   getLeagueSchedule,
   getLeagueCompetitions,
-  getPromotionPlayoffCompetition,
+  getPlayoffsCompetition,
+  leagueChampion,
+  levelName,
+  seasonDecided,
+  tiesFor,
+  PYRAMID,
+  classDef,
+  pouleTable,
+  pyramidSeed,
+  toPyramidState,
+  teamName,
   getSuperCupCompetition,
   isDerbyClubs,
   TUNING,
+  type ClassId,
 } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
 import type { SavedMatchSummary } from '../../state/persistence';
 import { ClubBadge, GenderBadge, MatchRatingPill, RatingPill } from '../components/Badges';
 import { IconClose } from '../components/Icons';
 
-type LeagueTab = 'standings' | 'fixtures' | 'cup' | 'continental' | 'scorers' | 'playoffs' | 'awards' | 'honours';
+type LeagueTab =
+  | 'pyramid' | 'standings' | 'fixtures' | 'cup' | 'continental' | 'scorers' | 'playoffs' | 'awards' | 'honours';
 
 function DerbyTag({ home, away }: { home: { id: string; rivalClubId?: string }; away: { id: string; rivalClubId?: string } }) {
   if (!isDerbyClubs(home, away)) return null;
@@ -34,6 +46,20 @@ function DerbyTag({ home, away }: { home: { id: string; rivalClubId?: string }; 
       Derby
     </span>
   );
+}
+
+/** Places at the top of a table that lead to a title, play-offs or promotion. */
+function promotionSpots(classId: ClassId): number {
+  if (classId === 'kl' || classId === 'r-kl' || classId === 'r-kl2') return 4;
+  return classId === 'kl2' ? 3 : 1;
+}
+
+/** What the table of a class decides. */
+function classNote(classId: ClassId): string {
+  if (classId === 'kl') return 'Top 4 play for the title. 9th plays a promotion match and 10th goes down.';
+  if (classId === 'kl2') return '1st goes up, 2nd and 3rd play for the promotion match. 9th and 10th go down.';
+  if (classId === 'r-kl' || classId === 'r-kl2') return 'Top 4 play in the play-offs.';
+  return 'Poule winners play for the title or go up.';
 }
 
 export function LeagueView() {
@@ -50,21 +76,22 @@ export function LeagueView() {
   const [selectedRound, setSelectedRound] = useState<number>(
     Math.min(activeSave?.currentRound ?? 1, (activeSave ? getLeagueSchedule(activeSave.world).totalRegularRounds : 18)),
   );
-  const [division, setDivision] = useState<number>(
-    activeSave ? getLeagueForClub(activeSave.world, activeSave.managedClubId).division : 1,
+  const [leagueId, setLeagueId] = useState<string>(
+    activeSave ? getLeagueForClub(activeSave.world, activeSave.managedClubId).id : 'league',
   );
+  const [browseClass, setBrowseClass] = useState<ClassId>(
+    activeSave ? getLeagueForClub(activeSave.world, activeSave.managedClubId).classId : 'kl',
+  );
+  const [browsePoule, setBrowsePoule] = useState(0);
 
   if (!activeSave) return null;
 
   const leagueComps = getLeagueCompetitions(activeSave.world);
   const managedLeague = getLeagueForClub(activeSave.world, activeSave.managedClubId);
-  const managedDivision = managedLeague.division;
-  const selectedLeague = leagueComps.find((c) => c.division === division) ?? leagueComps[0] ?? managedLeague;
-  const firstDivision = leagueComps.find((c) => c.division === 1);
-  const secondDivision = leagueComps.find((c) => c.division === 2);
-  const promotionSpots = TUNING.competition.promotionSpots;
+  const selectedLeague = leagueComps.find((c) => c.id === leagueId) ?? managedLeague;
+  const spots = promotionSpots(selectedLeague.classId);
   const schedule = selectedLeague.schedule;
-  const standings = getStandings(selectedLeague.division);
+  const standings = getStandings(selectedLeague.id);
   const clubMap = new Map(
     [...activeSave.world.clubs, ...(activeSave.world.internationalClubs ?? [])].map((c) => [c.id, c]),
   );
@@ -72,7 +99,6 @@ export function LeagueView() {
   const roundFixtures = schedule.fixtures.filter((f) => f.round === selectedRound);
   const history = activeSave.seasonHistory ?? [];
   const honours = buildClubHonours(history, activeSave.world);
-  const promotionPlayoff = getPromotionPlayoffCompetition(activeSave.world);
 
   const playerLookup = new Map<string, { name: string; gender: 'F' | 'M'; code: string }>();
   for (const c of [...activeSave.world.clubs, ...(activeSave.world.internationalClubs ?? [])]) {
@@ -94,14 +120,13 @@ export function LeagueView() {
     .sort((a, b) => b.goals - a.goals || b.assists - a.assists)
     .slice(0, 20);
 
-  const playoffs = schedule.playoffs;
+  const playoffs = getPlayoffsCompetition(activeSave.world);
+  const hasPlayoffs = tiesFor(managedLeague.classId).length > 0;
   const cupComp = getCupCompetition(activeSave.world);
   const continentalComp = getContinentalCupCompetition(activeSave.world);
   const superCupComp = getSuperCupCompetition(activeSave.world);
-  const managedSeasonDecided =
-    managedDivision === 1
-      ? Boolean(managedLeague.schedule.playoffs?.championClubId)
-      : managedLeague.schedule.fixtures.every((f) => f.played);
+  const managedSeasonDecided = seasonDecided(activeSave.world);
+  const champion = managedSeasonDecided ? leagueChampion(activeSave.world, managedLeague) : undefined;
   const cupTargetRound = activeSave.boardCupTargetRound;
   const cupTargetText =
     cupComp && cupTargetRound !== undefined
@@ -115,10 +140,11 @@ export function LeagueView() {
           {([
             ['standings', 'Standings'],
             ['fixtures', 'Fixtures & Results'],
-            ['cup', 'National Cup'],
-            ['continental', 'Continental Cup'],
+            ...(cupComp ? [['cup', 'National Cup']] : []),
+            ...(continentalComp ? [['continental', 'Continental Cup']] : []),
             ['scorers', 'Top Scorers (M/F)'],
-            ['playoffs', 'Playoffs Bracket'],
+            ['playoffs', 'Play-offs'],
+            ['pyramid', 'Pyramid'],
             ['awards', 'Awards & History'],
             ['honours', 'Honours & Records'],
           ] as Array<[LeagueTab, string]>).map(([id, label]) => (
@@ -145,16 +171,16 @@ export function LeagueView() {
       </div>
 
       {leagueComps.length > 1 && (
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Choose division">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Choose poule">
           {leagueComps.map((comp) => {
-            const active = comp.division === selectedLeague.division;
+            const active = comp.id === selectedLeague.id;
             return (
               <button
                 key={comp.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setDivision(comp.division)}
+                onClick={() => setLeagueId(comp.id)}
                 className="rounded-md border px-3 py-1.5 text-xs font-bold"
                 style={{
                   backgroundColor: active ? 'var(--km-secondary)' : 'var(--km-surface)',
@@ -163,7 +189,7 @@ export function LeagueView() {
                 }}
               >
                 {comp.name}
-                {comp.division === managedDivision ? ' · Your division' : ''}
+                {comp.id === managedLeague.id ? ' · Your team' : ''}
               </button>
             );
           })}
@@ -206,7 +232,7 @@ export function LeagueView() {
                       borderColor: 'var(--km-border)',
                       backgroundColor: isMine ? 'rgba(245,158,11,0.1)' : 'transparent',
                       borderLeft:
-                        idx < (selectedLeague.division === 1 ? 4 : promotionSpots)
+                        idx < spots
                           ? '3px solid var(--km-good)'
                           : '3px solid transparent',
                     }}
@@ -262,15 +288,7 @@ export function LeagueView() {
             </tbody>
           </table>
           <div className="border-t px-3 py-1.5 text-[11px]" style={{ borderColor: 'var(--km-border)', color: 'var(--km-text-muted)' }}>
-            {selectedLeague.division === 1
-              ? 'Green bar = Top-4 Playoff qualification spots.'
-              : `Green bar = Top ${promotionSpots} promotion spots.`}
-            {selectedLeague.division === 2 && secondDivision && (
-              <> Top {promotionSpots} are promoted to {firstDivision?.name ?? 'Division 1'}. The table winner is champion. 3rd plays the promotion play-off at the 8th club of {firstDivision?.name ?? 'Division 1'}.</>
-            )}
-            {selectedLeague.division === 1 && secondDivision && (
-              <> Bottom {promotionSpots} are relegated to {secondDivision.name}. 8th plays the promotion play-off against the 3rd club of {secondDivision.name}.</>
-            )}
+            Green bar = top {spots}. {classNote(selectedLeague.classId)}
           </div>
         </div>
       )}
@@ -844,12 +862,12 @@ export function LeagueView() {
                     </div>
                     {currentReview.managedPromoted && (
                       <div className="mt-0.5 text-[11px] font-bold" style={{ color: 'var(--km-good)' }}>
-                        Promoted to {firstDivision?.name ?? 'Division 1'}!
+                        Promoted!
                       </div>
                     )}
                     {currentReview.managedRelegated && (
                       <div className="mt-0.5 text-[11px] font-bold" style={{ color: 'var(--km-bad)' }}>
-                        Relegated to {secondDivision?.name ?? 'Division 2'}.
+                        Relegated.
                       </div>
                     )}
                     {currentReview.boardCupTargetRound !== undefined && (
@@ -891,7 +909,7 @@ export function LeagueView() {
                     )}
                     {currentReview.divisionResults?.map((dr) => (
                       <div key={dr.division} className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-                        {leagueComps.find((c) => c.division === dr.division)?.name ?? `Division ${dr.division}`}:{' '}
+                        {levelName(dr.division)}:{' '}
                         <strong style={{ color: 'var(--km-text)' }}>
                           {clubMap.get(dr.championClubId)?.name ?? 'Unknown'}
                         </strong>
@@ -1039,7 +1057,7 @@ export function LeagueView() {
                       )}
                       {entry.divisionResults?.map((dr) => (
                         <div key={dr.division} className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-                          {leagueComps.find((c) => c.division === dr.division)?.name ?? `Division ${dr.division}`}{' '}
+                          {levelName(dr.division)}{' '}
                           champion:{' '}
                           <strong style={{ color: 'var(--km-text)' }}>
                             {clubMap.get(dr.championClubId)?.name ?? 'Unknown'}
@@ -1113,7 +1131,7 @@ export function LeagueView() {
                             {entry.tables!.map((table) => (
                               <div key={table.division}>
                                 <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
-                                  {leagueComps.find((c) => c.division === table.division)?.name ?? `Division ${table.division}`}
+                                  {levelName(table.division)}
                                 </div>
                                 <table className="mt-1 w-full text-left text-[11px]">
                                   <thead>
@@ -1149,8 +1167,13 @@ export function LeagueView() {
 
       {tab === 'honours' && (() => {
         const divisionLabel = (division: number) =>
-          leagueComps.find((c) => c.division === division)?.name ?? `Division ${division}`;
+          levelName(division);
         const clubName = (id: string | undefined) => (id ? clubMap.get(id)?.name ?? id : '—');
+        // Columns for the levels that have been played.
+        const levels = [...new Set(honours.seasons.flatMap((s) => s.divisionChampions.map((c) => c.division)))].sort(
+          (x, y) => x - y,
+        );
+        const titles = (byLevel: Record<number, number>) => Object.values(byLevel).reduce((sum, n) => sum + n, 0);
         return (
           <div className="space-y-3">
             <section
@@ -1171,8 +1194,11 @@ export function LeagueView() {
                     <thead style={{ color: 'var(--km-text-muted)' }}>
                       <tr className="border-b" style={{ borderColor: 'var(--km-border)' }}>
                         <th className="py-1 pr-2">Season</th>
-                        <th className="py-1 pr-2">Division 1</th>
-                        <th className="py-1 pr-2">Division 2</th>
+                        {levels.map((level) => (
+                          <th key={level} className="py-1 pr-2">
+                            {levelName(level)}
+                          </th>
+                        ))}
                         <th className="py-1 pr-2">Cup</th>
                         <th className="py-1 pr-2">Super Cup</th>
                         <th className="py-1">Promoted / Relegated</th>
@@ -1186,7 +1212,7 @@ export function LeagueView() {
                           style={{ borderColor: 'var(--km-border)' }}
                         >
                           <td className="py-1 pr-2 font-mono font-bold">{season.seasonNumber}</td>
-                          {[1, 2].map((division) => (
+                          {levels.map((division) => (
                             <td key={division} className="py-1 pr-2">
                               {clubName(season.divisionChampions.find((c) => c.division === division)?.clubId)}
                             </td>
@@ -1224,8 +1250,7 @@ export function LeagueView() {
                     <tr className="border-b" style={{ borderColor: 'var(--km-border)' }}>
                       <th className="py-1 pr-2">Club</th>
                       <th className="py-1 pr-2">Division</th>
-                      <th className="py-1 pr-2 text-right">D1 titles</th>
-                      <th className="py-1 pr-2 text-right">D2 titles</th>
+                      <th className="py-1 pr-2 text-right">League titles</th>
                       <th className="py-1 pr-2 text-right">Cup</th>
                       <th className="py-1 pr-2 text-right">Super Cup</th>
                       <th className="py-1 pr-2 text-right">Promoted</th>
@@ -1237,8 +1262,8 @@ export function LeagueView() {
                       .sort((a, b) => {
                         const ca = clubMap.get(a.clubId);
                         const cb = clubMap.get(b.clubId);
-                        const titlesA = (a.divisionTitles[1] ?? 0) * 100 + a.cupWins * 10 + a.superCupWins;
-                        const titlesB = (b.divisionTitles[1] ?? 0) * 100 + b.cupWins * 10 + b.superCupWins;
+                        const titlesA = titles(a.divisionTitles) * 100 + a.cupWins * 10 + a.superCupWins;
+                        const titlesB = titles(b.divisionTitles) * 100 + b.cupWins * 10 + b.superCupWins;
                         return (
                           titlesB - titlesA ||
                           (ca?.division ?? 9) - (cb?.division ?? 9) ||
@@ -1259,8 +1284,7 @@ export function LeagueView() {
                             <td className="py-1 pr-2" style={{ color: 'var(--km-text-muted)' }}>
                               {divisionLabel(c.division)}
                             </td>
-                            <td className="py-1 pr-2 text-right font-mono font-bold">{h.divisionTitles[1] ?? 0}</td>
-                            <td className="py-1 pr-2 text-right font-mono">{h.divisionTitles[2] ?? 0}</td>
+                            <td className="py-1 pr-2 text-right font-mono font-bold">{titles(h.divisionTitles)}</td>
                             <td className="py-1 pr-2 text-right font-mono">{h.cupWins}</td>
                             <td className="py-1 pr-2 text-right font-mono">{h.superCupWins}</td>
                             <td className="py-1 pr-2 text-right font-mono">{h.promotions}</td>
@@ -1315,151 +1339,161 @@ export function LeagueView() {
 
       {tab === 'playoffs' && (
         <div className="space-y-3">
-        <div
-          className="rounded-lg border p-4"
-          style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
-        >
-          {selectedLeague.division !== 1 ? (
-            <p className="text-xs" style={{ color: 'var(--km-text-muted)' }}>
-              {selectedLeague.name} has no playoffs. The table winner is the division champion, and the top{' '}
-              {promotionSpots} clubs are promoted.
+          {!playoffs && (
+            <p className="rounded-lg border p-4 text-xs" style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)', color: 'var(--km-text-muted)' }}>
+              {hasPlayoffs
+                ? `The play-offs start after round ${totalRounds}. ${classNote(managedLeague.classId)}`
+                : `${managedLeague.name} has no play-offs. ${classNote(managedLeague.classId)}`}
             </p>
-          ) : !playoffs ? (
-            <p className="text-xs" style={{ color: 'var(--km-text-muted)' }}>
-              Playoffs unlock automatically after Round {totalRounds}. The Top 4 clubs compete in Semi-Finals (#1 vs #4, #2 vs #3) followed by the Grand Final (with golden-goal overtime if tied).
-            </p>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
-                  Semi-Finals
-                </h3>
-                {[playoffs.semi1, playoffs.semi2].map((sf) => {
-                  const h = clubMap.get(sf.homeClubId)!;
-                  const a = clubMap.get(sf.awayClubId)!;
-                  const mine = sf.homeClubId === activeSave.managedClubId || sf.awayClubId === activeSave.managedClubId;
-                  return (
-                    <div key={sf.id} className="rounded-lg border p-3" style={{ backgroundColor: 'var(--km-surface)', borderColor: mine ? 'var(--km-accent)' : 'var(--km-border)' }}>
-                      <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--km-text-muted)' }}>{sf.label}</div>
-                      <div className="mt-2 flex items-center justify-between text-xs font-bold">
-                        <span>{h.name}</span>
-                        <span className="font-mono">{sf.played && sf.result ? `${sf.result.homeGoals}–${sf.result.awayGoals}` : 'vs'}</span>
-                        <span>{a.name}</span>
-                      </div>
-                      {!sf.played && mine && (
-                        <button
-                          type="button"
-                          onClick={() => launchMatchDay(sf.id)}
-                          className="mt-2 w-full rounded py-1 text-xs font-bold"
-                          style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
-                        >
-                          Play Semi-Final
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
-                  Grand Final
-                </h3>
-                {playoffs.final ? (
-                  <div className="rounded-lg border p-4" style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-accent)' }}>
-                    <div className="flex items-center justify-between text-sm font-extrabold">
-                      <span>{clubMap.get(playoffs.final.homeClubId)?.name}</span>
-                      <span className="font-mono">
-                        {playoffs.final.played && playoffs.final.result
-                          ? `${playoffs.final.result.homeGoals}–${playoffs.final.result.awayGoals}`
-                          : 'vs'}
-                      </span>
-                      <span>{clubMap.get(playoffs.final.awayClubId)?.name}</span>
-                    </div>
-                    {!playoffs.final.played &&
-                      (playoffs.final.homeClubId === activeSave.managedClubId ||
-                        playoffs.final.awayClubId === activeSave.managedClubId) && (
-                        <button
-                          type="button"
-                          onClick={() => launchMatchDay(playoffs.final!.id)}
-                          className="mt-3 w-full rounded py-1.5 text-xs font-bold"
-                          style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
-                        >
-                          Play Grand Final
-                        </button>
-                      )}
-                    {playoffs.championClubId && (
-                      <div className="mt-3 space-y-2">
-                        <div className="rounded p-2 text-center text-xs font-extrabold" style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}>
-                          Champion: {clubMap.get(playoffs.championClubId)?.name}!
-                        </div>
-                        {selectedLeague.id === managedLeague.id && managedSeasonDecided && (
-                          <button
-                            type="button"
-                            onClick={() => void startNextSeason()}
-                            className="w-full rounded py-1.5 text-xs font-bold"
-                            style={{ backgroundColor: 'var(--km-secondary)', color: '#fff' }}
-                          >
-                            Start Season {activeSave.world.seasonNumber + 1} →
-                          </button>
-                        )}
-                      </div>
-                    )}
+          )}
+          <div className="grid gap-3 md:grid-cols-2">
+            {playoffs?.ties.map((tie) => {
+              const high = tie.highId ? clubMap.get(tie.highId)?.name : undefined;
+              const low = tie.lowId ? clubMap.get(tie.lowId)?.name : undefined;
+              const mine = tie.highId === activeSave.managedClubId || tie.lowId === activeSave.managedClubId;
+              const next = tie.fixtures.find((f) => !f.played);
+              return (
+                <section
+                  key={tie.spec.id}
+                  className="km-card rounded-lg border p-3"
+                  style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: mine ? 'var(--km-accent)' : 'var(--km-border)' }}
+                  aria-label={tie.spec.label}
+                >
+                  <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+                    {tie.spec.label}
+                    {tie.spec.bestOf === 3 ? ' · best of three' : ''}
                   </div>
-                ) : (
-                  <p className="text-xs" style={{ color: 'var(--km-text-muted)' }}>
-                    Waiting for Semi-Final winners.
-                  </p>
-                )}
-              </div>
+                  <div className="mt-2 text-xs font-bold">
+                    {high ?? 'To be decided'} vs {low ?? 'To be decided'}
+                  </div>
+                  {tie.fixtures
+                    .filter((f) => f.result)
+                    .map((f) => (
+                      <div key={f.id} className="mt-1 font-mono text-[11px]">
+                        {clubMap.get(f.homeClubId)?.name} {f.result!.homeGoals}–{f.result!.awayGoals}{' '}
+                        {clubMap.get(f.awayClubId)?.name}
+                      </div>
+                    ))}
+                  {tie.winnerId && (
+                    <div className="mt-2 text-xs font-extrabold" style={{ color: 'var(--km-accent)' }}>
+                      Winner: {clubMap.get(tie.winnerId)?.name}
+                    </div>
+                  )}
+                  {next && mine && (
+                    <button
+                      type="button"
+                      onClick={() => launchMatchDay(next.id)}
+                      className="mt-2 w-full rounded py-1 text-xs font-bold"
+                      style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
+                    >
+                      Play match
+                    </button>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+          {managedSeasonDecided && (
+            <div className="space-y-2">
+              {champion && (
+                <div className="rounded p-2 text-center text-xs font-extrabold" style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}>
+                  Champion: {clubMap.get(champion)?.name}!
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => void startNextSeason()}
+                className="w-full rounded py-1.5 text-xs font-bold"
+                style={{ backgroundColor: 'var(--km-secondary)', color: '#fff' }}
+              >
+                Start Season {activeSave.world.seasonNumber + 1} →
+              </button>
             </div>
           )}
         </div>
-        {promotionPlayoff && (() => {
-          const pf = promotionPlayoff.fixture;
-          const h = clubMap.get(pf.homeClubId);
-          const a = clubMap.get(pf.awayClubId);
-          if (!h || !a) return null;
-          const mine = pf.homeClubId === activeSave.managedClubId || pf.awayClubId === activeSave.managedClubId;
-          return (
-            <section
-              className="km-card rounded-lg border p-3"
-              style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: mine ? 'var(--km-accent)' : 'var(--km-border)' }}
-              aria-label="Promotion play-off"
-            >
-              <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
-                Promotion Play-off · {h.name} vs {a.name}
-              </div>
-              <p className="mt-1 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-                {a.name} go up with a win. {h.name} stay up with a win.
-              </p>
-              <div className="mt-2 flex items-center justify-between gap-3 text-xs font-bold">
-                <span>{h.name}</span>
-                {pf.played && pf.result ? (
-                  <span className="rounded px-2 py-1 font-mono" style={{ backgroundColor: 'var(--km-surface)' }}>
-                    {pf.result.homeGoals} – {pf.result.awayGoals}
-                  </span>
-                ) : mine ? (
-                  <button
-                    type="button"
-                    onClick={() => launchMatchDay(pf.id)}
-                    className="rounded px-2 py-1 text-[11px] font-bold"
-                    style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
-                  >
-                    Play
-                  </button>
-                ) : (
-                  <span className="font-mono" style={{ color: 'var(--km-text-muted)' }}>
-                    vs
-                  </span>
-                )}
-                <span>{a.name}</span>
-              </div>
-            </section>
-          );
-        })()}
-        </div>
       )}
+
+      {tab === 'pyramid' && (() => {
+        const state = toPyramidState(activeSave.world.pyramid);
+        const poules = state.poules[browseClass];
+        const poule = Math.min(browsePoule, poules.length - 1);
+        const comp = leagueComps.find((c) => c.classId === browseClass && c.poule === poule);
+        // Poules in the game show real results; the others are simulated in the background.
+        const rows = comp
+          ? getStandings(comp.id).map((r) => ({ id: r.clubId, played: r.played, gd: r.goalDifference, points: r.points }))
+          : pouleTable(state, pyramidSeed(activeSave.world), browseClass, poule, activeSave.currentRound - 1).map(
+              (r) => ({ id: r.teamId, played: r.played, gd: r.goalsFor - r.goalsAgainst, points: r.points }),
+            );
+        const selectStyle = { backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)', color: 'var(--km-text)' };
+        return (
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <select
+                aria-label="Class"
+                value={browseClass}
+                onChange={(e) => {
+                  setBrowseClass(e.target.value as ClassId);
+                  setBrowsePoule(0);
+                }}
+                className="rounded border px-2 py-1 text-xs font-bold"
+                style={selectStyle}
+              >
+                {PYRAMID.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              {poules.length > 1 && (
+                <select
+                  aria-label="Poule"
+                  value={poule}
+                  onChange={(e) => setBrowsePoule(Number(e.target.value))}
+                  className="rounded border px-2 py-1 text-xs font-bold"
+                  style={selectStyle}
+                >
+                  {poules.map((_, i) => (
+                    <option key={i} value={i}>
+                      Poule {i + 1}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <p className="text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+              {classNote(browseClass)}
+            </p>
+            <div className="overflow-x-auto rounded-lg border" style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}>
+              <table className="w-full border-collapse text-left text-xs" aria-label={`${classDef(browseClass).name} table`}>
+                <thead className="border-b text-[10px] uppercase tracking-wider" style={{ borderColor: 'var(--km-border)', color: 'var(--km-text-muted)' }}>
+                  <tr>
+                    <th className="px-3 py-2">#</th>
+                    <th className="px-2 py-2">Team</th>
+                    <th className="px-2 py-2 text-right">P</th>
+                    <th className="px-2 py-2 text-right">GD</th>
+                    <th className="px-3 py-2 text-right">Pts</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row, idx) => (
+                    <tr
+                      key={row.id}
+                      className="border-b last:border-b-0"
+                      style={{ borderColor: 'var(--km-border)', backgroundColor: row.id === activeSave.managedClubId ? 'rgba(245,158,11,0.1)' : 'transparent' }}
+                    >
+                      <td className="km-row px-3 font-mono font-bold">{idx + 1}</td>
+                      <td className="km-row px-2 font-semibold">{teamName(state.teams.get(row.id)!)}</td>
+                      <td className="km-row px-2 text-right font-mono">{row.played}</td>
+                      <td className="km-row px-2 text-right font-mono">{row.gd >= 0 ? `+${row.gd}` : row.gd}</td>
+                      <td className="km-row px-3 text-right font-mono font-black">{row.points}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Post-match report modal */}
       {report && (() => {

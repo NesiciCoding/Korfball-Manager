@@ -16,8 +16,8 @@ export const TUNING = {
     prizeByPosition: [65, 45, 32, 24, 15] as readonly number[],
     /** Prize money for every lower league position. */
     defaultPrize: 12,
-    /** League prizes in Division 2 and lower are scaled by this factor. */
-    secondDivisionPrizeFactor: 0.4,
+    /** League prize money as a share of the Korfbal League prizes, by team level. */
+    prizeFactorByDivision: { 1: 1, 2: 0.4, 3: 0.2, 4: 0.12, 5: 0.08, 6: 0.05, 7: 0.04, 8: 0.02 } as Record<number, number>,
     /** National Cup prize money (thousands of euros): winner and runner-up. */
     cupWinnerPrize: 30,
     cupRunnerUpPrize: 12,
@@ -42,22 +42,23 @@ export const TUNING = {
     /** Ticket income (thousands of euros) per fan at a home match. */
     ticketPrice: 0.003,
     /** Sponsor income (thousands of euros) per round: base by division plus a bonus by tier. */
-    sponsorBaseByDivision: { 1: 4.3, 2: 1.5 } as Record<number, number>,
+    sponsorBaseByDivision: { 1: 4.3, 2: 1.5, 3: 0.9, 4: 0.7, 5: 0.55, 6: 0.45, 7: 0.4, 8: 0.35 } as Record<number, number>,
     sponsorTierBonus: 0.15,
     /** Sponsor bonus (thousands of euros) when the club meets its board cup target. */
     sponsorCupBonus: 10,
     /**
-     * Match income of clubs in Division 2 and lower is scaled by this factor.
+     * Match income of lower levels is scaled by incomeFactorByDivision.
      * This keeps lower-division budgets from growing faster than top-division budgets.
      */
-    secondDivisionIncomeFactor: 0.9,
+    /** Match and gate income as a share of the Korfbal League, by team level. */
+    incomeFactorByDivision: { 1: 1, 2: 0.9, 3: 0.5, 4: 0.35, 5: 0.25, 6: 0.18, 7: 0.12, 8: 0.05 } as Record<number, number>,
     /** Player wage (thousands of euros per round) = (overall - offset) * rate * division factor. */
     wageOffset: 35,
     wageRate: 0.012,
     /** Minimum wage in Division 1 (thousands of euros per round). It scales with the division factor. */
     wageMin: 0.1,
     /** Wage factor by division: lower divisions pay smaller wages, including the minimum wage. */
-    wageDivisionFactor: { 1: 1, 2: 0.75 } as Record<number, number>,
+    wageDivisionFactor: { 1: 1, 2: 0.75, 3: 0.4, 4: 0.25, 5: 0.15, 6: 0.1, 7: 0.05, 8: 0 } as Record<number, number>,
     /** Extra home match income for each facility level above 1 (0.05 = +5%). */
     facilityIncomeBonus: 0.05,
     /** Cost to upgrade a facility from level L to L+1 = base * L. */
@@ -260,12 +261,6 @@ export const TUNING = {
     /** Fan-growth promise: membership growth needed by the end of the season. */
     promiseFanGrowth: 0.1,
   },
-  competition: {
-    /** Clubs promoted from Division 2 and relegated from Division 1 after each season. */
-    promotionSpots: 2,
-    /** True when the third-last top-division club plays the third second-division club. */
-    promotionPlayoff: true,
-  },
   growth: {
     weeklyTrainChance: 0.16,
     weeklyAgeFactorNarrow: 1.5,
@@ -392,10 +387,9 @@ export const TUNING = {
     reputationSuperCupWin: 2,
     reputationContinentalWin: 10,
     reputationPromotion: 3,
-    /** Reputation a bigger club needs before it offers the manager a job. */
-    offerReputationBase: 40,
-    /** Extra reputation needed for each tier step up. */
-    offerReputationPerTierDiff: 8,
+    /** Reputation needed for a job = base + career rank of the class * perRank. */
+    offerReputationBase: 15,
+    offerReputationPerRank: 7,
     maxJobOffers: 2,
   },
   morale: {

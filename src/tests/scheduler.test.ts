@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
-  advancePlayoffsToFinal,
   computeStandings,
   generateDoubleRoundRobin,
   generateLeagueWorld,
-  generatePlayoffBracket,
   getLeagueSchedule,
+  getLeagueCompetitions,
+  getPlayoffsCompetition,
   simulateMatch,
 } from '../engine';
+import { playPlayoffs, playFixture } from './playSeason';
 
 describe('Season Scheduler, Standings & Playoffs', () => {
   it('builds a balanced 10-club double round-robin (18 rounds, 90 matches)', () => {
@@ -84,30 +85,18 @@ describe('Season Scheduler, Standings & Playoffs', () => {
     const totalPts = standings.reduce((s, r) => s + r.points, 0);
     expect(totalPts).toBe(180);
 
-    // Run Top-4 playoffs (no draws allowed).
-    const bracket = generatePlayoffBracket(standings, 1, 19);
-    for (const semi of [bracket.semi1, bracket.semi2]) {
-      const res = simulateMatch(clubMap.get(semi.homeClubId)!, clubMap.get(semi.awayClubId)!, {
-        seed: 70000 + semi.round,
-        allowDraw: false,
-      });
-      semi.played = true;
-      semi.result = {
-        homeGoals: res.homeGoals,
-        awayGoals: res.awayGoals,
-        wentToOvertime: res.wentToOvertime,
-        seed: res.seed,
-      };
-      expect(semi.result.homeGoals).not.toBe(semi.result.awayGoals);
+    // Play-offs: title series, and the promotion match with League 2.
+    for (const comp of getLeagueCompetitions(world).slice(1)) {
+      comp.schedule.fixtures.forEach((f, i) => playFixture(world, f, 50000 + i, true));
     }
-
-    const withFinal = advancePlayoffsToFinal(bracket, 20);
-    expect(withFinal.final).toBeDefined();
-    const finalRes = simulateMatch(
-      clubMap.get(withFinal.final!.homeClubId)!,
-      clubMap.get(withFinal.final!.awayClubId)!,
-      { seed: 70099, allowDraw: false },
-    );
-    expect(finalRes.homeGoals).not.toBe(finalRes.awayGoals);
+    let n = 0;
+    playPlayoffs(world, (f) => {
+      const res = playFixture(world, f, 70000 + n++, false);
+      expect(res.homeGoals).not.toBe(res.awayGoals);
+    });
+    expect(getPlayoffsCompetition(world)!.ties.map((t) => t.spec.id)).toEqual([
+      'kl-sf1', 'kl-sf2', 'kl-final', 'kl-down', 'kl2-up', 'kl-promotion',
+    ]);
+    expect(getPlayoffsCompetition(world)!.ties.every((t) => t.winnerId)).toBe(true);
   });
 });

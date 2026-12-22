@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   advanceWorldToNextSeason,
   CLUB_TEMPLATES,
-  generateCup,
-  generateDoubleRoundRobin,
   generateLeagueWorld,
   generateTransferMarket,
   pickNameCulture,
@@ -11,7 +9,6 @@ import {
   TUNING,
 } from '../engine';
 import type { NameCultureId, Player } from '../engine';
-import { migrateSave } from '../state/persistence';
 
 /** Checks that a generated player's names come from the expected home-culture pool. */
 function expectHomeCultureNames(homeCulture: NameCultureId | undefined, player: Player) {
@@ -35,7 +32,8 @@ describe('Club home culture wiring', () => {
     const next = advanceWorldToNextSeason(world, new SeededRng(31), { excludeClubId: 'club-1' });
 
     let checked = 0;
-    for (const club of next.world.clubs) {
+    // Teams that just joined the group have new squads.
+    for (const club of next.world.clubs.filter((c) => world.clubs.some((w) => w.id === c.id))) {
       expect(club.culture).toBe(templateCulture(club.name));
       const intake = club.roster.filter((p) => p.id.includes('-intake-s2-'));
       expect(intake.length).toBeGreaterThan(0);
@@ -59,7 +57,8 @@ describe('Club home culture wiring', () => {
     const next = advanceWorldToNextSeason(world, new SeededRng(31), { excludeClubId: 'club-1' });
 
     let checked = 0;
-    for (const club of next.world.clubs) {
+    // Teams that just joined the group have new squads.
+    for (const club of next.world.clubs.filter((c) => world.clubs.some((w) => w.id === c.id))) {
       expect(club.culture).toBe(templateCulture(club.name));
       const replacements = club.roster.filter((p) => p.id.includes('-youth-s2-'));
       expect(replacements.length).toBeGreaterThan(0);
@@ -86,67 +85,4 @@ describe('Club home culture wiring', () => {
     }
   });
 
-  it('fills the club home culture for old saves, including new Division 2 clubs', () => {
-    const world = generateLeagueWorld(55);
-    const legacyWorld = {
-      ...world,
-      clubs: world.clubs.map(({ culture: _culture, ...club }) => club),
-    };
-    const legacySave = {
-      id: 'save-culture',
-      name: 'Old Save',
-      managerName: 'Coach',
-      managedClubId: 'club-1',
-      currentRound: 2,
-      updatedAt: new Date().toISOString(),
-      version: 8,
-      world: legacyWorld,
-      seasonPlayerStats: {},
-      matchSummaries: {},
-    } as unknown as Parameters<typeof migrateSave>[0];
-
-    const migrated = migrateSave(legacySave);
-    expect(migrated.world.clubs).toHaveLength(20);
-    for (const club of migrated.world.clubs) {
-      expect(club.culture).toBe(templateCulture(club.name));
-    }
-
-    // A v5 save has only Division 1 clubs without a culture. Migration adds
-    // Division 2 clubs, and all clubs must get their template culture.
-    const full = generateLeagueWorld(55);
-    const oldClubs = full.clubs
-      .filter((c) => c.division === 1)
-      .map(({ division: _division, culture: _culture, ...club }) => club);
-    const oldSchedule = generateDoubleRoundRobin(oldClubs.map((c) => c.id), 1);
-    const oldCup = generateCup(oldClubs, 1, oldSchedule.totalRegularRounds, new SeededRng(999));
-    const oldWorld = {
-      name: full.name,
-      seasonNumber: 1,
-      seed: full.seed,
-      clubs: oldClubs,
-      competitions: [
-        { id: 'league', name: full.name, kind: 'league', seasonNumber: 1, schedule: oldSchedule },
-        oldCup,
-      ],
-    };
-    const v5Save = {
-      id: 'save-v5-culture',
-      name: 'V5 Save',
-      managerName: 'Coach',
-      managedClubId: 'club-1',
-      currentRound: 2,
-      updatedAt: new Date().toISOString(),
-      version: 5,
-      world: oldWorld,
-      seasonPlayerStats: {},
-      matchSummaries: {},
-    } as unknown as Parameters<typeof migrateSave>[0];
-
-    const migratedV5 = migrateSave(v5Save);
-    expect(migratedV5.world.clubs).toHaveLength(20);
-    expect(migratedV5.world.clubs.filter((c) => c.division === 2)).toHaveLength(10);
-    for (const club of migratedV5.world.clubs) {
-      expect(club.culture).toBe(templateCulture(club.name));
-    }
-  });
 });
