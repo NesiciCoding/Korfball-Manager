@@ -3,8 +3,6 @@ import {
   clubWageBill,
   contractEndOf,
   defaultBudgetForTier,
-  facilityLevel,
-  facilityUpgradeCost,
   getOverallRating,
   isContractExpired,
   PLAYER_TRAIT_INFO,
@@ -26,11 +24,10 @@ export function SquadView() {
   const settings = useGameStore((s) => s.settings);
   const getManagedClub = useGameStore((s) => s.getManagedClub);
   const setTrainingFocus = useGameStore((s) => s.setTrainingFocus);
-  const upgradeFacility = useGameStore((s) => s.upgradeFacility);
+  const setActiveTab = useGameStore((s) => s.setActiveTab);
   const markOnboardingStep = useGameStore((s) => s.markOnboardingStep);
   const renewPlayerContract = useGameStore((s) => s.renewPlayerContract);
   const setPlayerTrainingFocus = useGameStore((s) => s.setPlayerTrainingFocus);
-  const [facilityNotice, setFacilityNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [contractNotice, setContractNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [trainingNotice, setTrainingNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -301,48 +298,20 @@ export function SquadView() {
           )}
         </div>
 
-        {/* Club Facility */}
+        {/* Venue link: all hall and field upgrades live on the Venue screen. */}
         <div
-          className="km-card flex flex-wrap items-center gap-2 rounded-lg border"
+          className="km-card flex flex-wrap items-center gap-2 rounded-lg border text-xs"
           style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
-          aria-label="Club facility"
         >
-          <div className="mr-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
-              Club Facility · Level {facilityLevel(club)}/{TUNING.economy.facilityMaxLevel}
-            </div>
-            <div className="text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
-              Home match income +{TUNING.economy.facilityIncomeBonus * (facilityLevel(club) - 1) * 100}% · Home attendance +
-              {TUNING.economy.attendanceFacilityBonus * (facilityLevel(club) - 1) * 100}% · Better youth intake each season.
-            </div>
-          </div>
-          {(() => {
-            const cost = facilityUpgradeCost(club);
-            const budget = club.budget ?? defaultBudgetForTier(club.tier);
-            return (
-              <button
-                type="button"
-                disabled={cost === null || budget < cost}
-                onClick={() =>
-                  void upgradeFacility().then((res) => setFacilityNotice({ ok: res.ok, text: res.message }))
-                }
-                className="rounded border px-2.5 py-1 text-[11px] font-bold disabled:opacity-40"
-                style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-surface)' }}
-                title={cost === null ? 'Maximum facility level' : `Upgrade for €${cost}k`}
-              >
-                {cost === null ? 'Max level' : `Upgrade for €${cost}k`}
-              </button>
-            );
-          })()}
-          {facilityNotice && (
-            <span
-              role="status"
-              className="w-full text-[10px] font-semibold"
-              style={{ color: facilityNotice.ok ? 'var(--km-good)' : 'var(--km-bad)' }}
-            >
-              {facilityNotice.text}
-            </span>
-          )}
+          <span className="font-bold">Hall level {club.facilityLevel ?? 1}/{TUNING.economy.facilityMaxLevel}</span>
+          <button
+            type="button"
+            onClick={() => setActiveTab('venue')}
+            className="rounded border px-2.5 py-1 text-[11px] font-bold"
+            style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-surface)' }}
+          >
+            Open the Venue screen
+          </button>
         </div>
 
         {/* Dense Sortable Roster Table */}

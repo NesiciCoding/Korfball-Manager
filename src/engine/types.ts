@@ -185,6 +185,39 @@ export interface ClubIdentity {
   code: string;
 }
 
+export type VenueTenure = 'rental' | 'lease' | 'owned';
+export type MaintenanceLevel = 'low' | 'normal' | 'high';
+export type Weather = 'dry' | 'rain' | 'cold';
+export type VenuePartId =
+  | 'stands' | 'roof' | 'lights' | 'scoreboard' | 'floor' | 'recovery' | 'gym' | 'hospitality'
+  | 'surface' | 'drainage' | 'floodlights' | 'korfs' | 'fieldStand'
+  | 'trainingHall' | 'extraFields' | 'physioCentre' | 'skyboxes' | 'mediaLab' | 'solar';
+
+/** Hall and field of a club. The hall level itself is Club.facilityLevel. */
+export interface VenueState {
+  hallTenure: VenueTenure;
+  fieldTenure: 'rental' | 'owned';
+  /** 0-100. */
+  hallCondition: number;
+  fieldCondition: number;
+  /** Upgrade tier per part (missing = 0). */
+  parts: Partial<Record<VenuePartId, number>>;
+  maintenance: MaintenanceLevel;
+  /** Set while the own hall is being built. It opens next season. */
+  building?: 'ownHall';
+  loan?: { payment: number; roundsLeft: number };
+  /** Total money spent on venue upgrades (thousands of euros). */
+  invested: number;
+}
+
+export interface FanState {
+  members: number;
+  /** 0-100, 50 = neutral. */
+  mood: number;
+  shopLevel: number;
+  lastEvent?: { season: number; round: number };
+}
+
 export interface Club {
   id: string;
   name: string;
@@ -207,6 +240,10 @@ export interface Club {
   trainingFocus?: TrainingFocus;
   /** Facility level (1-5). Higher levels add home match income. */
   facilityLevel?: number;
+  /** Hall and field upgrades and ownership. */
+  venue?: VenueState;
+  /** Members and fan mood. */
+  fans?: FanState;
   /** Home country of an international guest club (domestic clubs leave this unset). */
   country?: string;
   /** Consecutive losses in the current run (reset by a win or draw). */

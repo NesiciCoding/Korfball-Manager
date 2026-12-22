@@ -1,3 +1,4 @@
+import { venueEffects } from '../season/venue';
 import { BALANCE, COURT, KORF_POSITIONS, RULES } from '../constants';
 import { clamp, SeededRng } from '../rng';
 import type {
@@ -198,7 +199,7 @@ export class KorfballMatchSimulator {
       allowDraw: options.allowDraw ?? true,
       recordFrames: options.recordFrames ?? false,
       logPasses: options.logPasses ?? false,
-      homeAdvantage: options.homeAdvantage ?? BALANCE.HOME_ADVANTAGE_DEFAULT,
+      homeAdvantage: options.homeAdvantage ?? BALANCE.HOME_ADVANTAGE_DEFAULT + venueEffects(homeClub).homeAdvantage,
       autoSubsHome: options.autoSubsHome ?? true,
       autoSubsAway: options.autoSubsAway ?? true,
     };

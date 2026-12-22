@@ -1,3 +1,18 @@
+import { applyFanResult, merchandiseIncome, seasonTicketIncome } from './fans';
+import { playReserveRound, type ReserveReport } from './reserves';
+import {
+  aiVenueInvest,
+  completeConstruction,
+  HALL_LEVEL_CAP,
+  hireFeeFor,
+  payVenueLoan,
+  venueEffects,
+  venueOf,
+  wearVenue,
+  weatherEffects,
+  weatherFor,
+} from './venue';
+import type { Weather } from '../types';
 import { LEAGUE_DEFAULTS } from '../constants';
 import { clamp, SeededRng } from '../rng';
 import { getOverallRating, validateTeamTactics } from '../match/tactics';
@@ -270,14 +285,14 @@ export function facilityLevel(club: Pick<Club, 'facilityLevel'>): number {
   return club.facilityLevel ?? 1;
 }
 
-/** Cost of the next facility upgrade, or null when the facility is at max level. */
-export function facilityUpgradeCost(club: Pick<Club, 'facilityLevel'>): number | null {
+/** Cost of the next hall level, or null at the cap of the hall tenure. */
+export function facilityUpgradeCost(club: Pick<Club, 'facilityLevel' | 'venue'>): number | null {
   const level = facilityLevel(club);
-  if (level >= TUNING.economy.facilityMaxLevel) return null;
+  if (level >= Math.min(TUNING.economy.facilityMaxLevel, HALL_LEVEL_CAP[venueOf(club).hallTenure])) return null;
   return TUNING.economy.facilityUpgradeCostBase * level;
 }
 
-/** Home attendance for a club: strength tier, facility level and a cup bonus. */
+/** Home attendance demand: strength tier, hall level and a cup bonus. Not yet capped by seats. */
 export function expectedAttendance(
   club: Pick<Club, 'tier' | 'facilityLevel'>,
   options: { cup?: boolean; derby?: boolean } = {},
@@ -292,6 +307,17 @@ export function expectedAttendance(
     (options.cup ? eco.attendanceCupBonus : 0) + (options.derby ? rival.attendanceBonus : 0),
   );
   return Math.round(base * facilityMul * (1 + specialBonus));
+}
+
+/** Crowd at a home match: demand with ticket price and venue comfort, capped by hall capacity. */
+export function homeCrowd(
+  club: Pick<Club, 'tier' | 'facilityLevel' | 'venue' | 'ticketPriceId' | 'fans'>,
+  options: { cup?: boolean; derby?: boolean } = {},
+): number {
+  const venue = venueEffects(club);
+  const moodFactor = club.fans ? 1 + (club.fans.mood - 55) / 500 : 1;
+  const demand = expectedAttendance(club, options) * ticketDemandFactor(club) * venue.demand * moodFactor;
+  return Math.min(venue.capacity, Math.round(demand));
 }
 
 /** Sponsor income per round for a club (thousands of euros). */
@@ -318,6 +344,10 @@ export interface RoundEconomyResult {
   upkeepByClub: Record<string, number>;
   /** Staff wages per club (thousands of euros). */
   staffWagesByClub: Record<string, number>;
+  /** Hospitality income minus hall hire fees per home club (thousands of euros). */
+  venueByClub: Record<string, number>;
+  /** Merchandise income per club (thousands of euros). */
+  merchByClub: Record<string, number>;
 }
 
 /**
@@ -346,6 +376,8 @@ export function applyRoundEconomy(
   const matchIncomeByClub: Record<string, number> = {};
   const gateByClub: Record<string, number> = {};
   const attendanceByClub: Record<string, number> = {};
+  const venueByClub: Record<string, number> = {};
+  const weather = currentWeather(world);
   for (const res of results) {
     const homeIncome = Math.round(
       rng.int(eco.homeMatchIncomeMin, eco.homeMatchIncomeMax) *
@@ -359,10 +391,7 @@ export function applyRoundEconomy(
     let gate = 0;
     if (homeClub) {
       // Ticket pricing changes demand: cheaper tickets fill more seats.
-      const attendance = Math.round(
-        expectedAttendance(homeClub, { cup: cupHome.has(homeClub.id), derby }) *
-          ticketDemandFactor(homeClub),
-      );
+      const attendance = homeCrowd(homeClub, { cup: cupHome.has(homeClub.id), derby });
       attendanceByClub[homeClub.id] = (attendanceByClub[homeClub.id] ?? 0) + attendance;
       const gateMul = derby
         ? 1 + Math.min(TUNING.rivalries.gateBonus, TUNING.rivalries.maxSpecialGateBonus)
@@ -378,7 +407,15 @@ export function applyRoundEconomy(
     matchIncomeByClub[res.awayClubId] = roundMoney(
       (matchIncomeByClub[res.awayClubId] ?? 0) + awayIncome,
     );
-    income.set(res.homeClubId, (income.get(res.homeClubId) ?? 0) + homeIncome + gate);
+    // Hospitality income, minus the fee for hiring a bigger hall when the own hall is below the minimum.
+    let venueNet = 0;
+    if (homeClub) {
+      const hosted = venueEffects(homeClub).homeIncome;
+      const fee = hireFeeFor(homeClub, cupHome.has(homeClub.id) ? 'cup' : 'league');
+      venueNet = roundMoney(hosted - fee);
+      venueByClub[homeClub.id] = roundMoney((venueByClub[homeClub.id] ?? 0) + venueNet);
+    }
+    income.set(res.homeClubId, (income.get(res.homeClubId) ?? 0) + homeIncome + gate + venueNet);
     income.set(res.awayClubId, (income.get(res.awayClubId) ?? 0) + awayIncome);
   }
   const wagesByClub: Record<string, number> = {};
@@ -386,11 +423,14 @@ export function applyRoundEconomy(
   const sponsorByClub: Record<string, number> = {};
   const upkeepByClub: Record<string, number> = {};
   const staffWagesByClub: Record<string, number> = {};
+  const merchByClub: Record<string, number> = {};
   for (const club of world.clubs) {
     const budget = club.budget ?? defaultBudgetForTier(club.tier);
     // Sponsor income = base league deal plus any signed sponsor deals for this season.
     const sponsor = roundMoney(sponsorIncome(club) + sponsorDealIncome(club, world.seasonNumber));
-    const totalIncome = roundMoney((income.get(club.id) ?? 0) + sponsor);
+    const merch = chargeWages ? merchandiseIncome(club) : 0;
+    merchByClub[club.id] = merch;
+    const totalIncome = roundMoney((income.get(club.id) ?? 0) + sponsor + merch);
     sponsorByClub[club.id] = sponsor;
     incomeByClub[club.id] = totalIncome;
     if (!chargeWages) {
@@ -401,7 +441,8 @@ export function applyRoundEconomy(
       continue;
     }
     const bill = clubWageBill(club);
-    const upkeep = facilityUpkeep(club);
+    const upkeep = roundMoney(facilityUpkeep(club) + venueEffects(club).upkeep + payVenueLoan(club));
+    wearVenue(club, attendanceByClub[club.id] !== undefined, weather);
     const staffWages = staffWageBill(club);
     wagesByClub[club.id] = bill;
     upkeepByClub[club.id] = upkeep;
@@ -417,6 +458,8 @@ export function applyRoundEconomy(
     matchIncomeByClub,
     upkeepByClub,
     staffWagesByClub,
+    venueByClub,
+    merchByClub,
   };
 }
 
@@ -647,10 +690,24 @@ export interface InjuryReport {
 export interface ConditionReport {
   injuries: InjuryReport[];
   trainingGains: TrainingGain[];
+  /** Reserve match of this round per club. */
+  reserves?: Record<string, ReserveReport>;
+}
+
+/** Weather of the current league round (from the number of played rounds). */
+export function currentWeather(world: LeagueWorld): Weather {
+  const league = getLeagueCompetitions(world)[0];
+  const round = Math.max(0, ...(league?.schedule.fixtures.filter((f) => f.played).map((f) => f.round) ?? []));
+  return weatherFor(world.seed, world.seasonNumber, round);
 }
 
 /** Weekly training progress for one club (called after every round). */
-export function applyWeeklyTraining(club: Club, rng: SeededRng, report?: ConditionReport): void {
+export function applyWeeklyTraining(
+  club: Club,
+  rng: SeededRng,
+  report?: ConditionReport,
+  venueFactor = 1,
+): void {
   const squadFocus = club.trainingFocus ?? 'balanced';
   const g = TUNING.growth;
   for (const p of club.roster) {
@@ -678,7 +735,8 @@ export function applyWeeklyTraining(club: Club, rng: SeededRng, report?: Conditi
           ageFactor *
           moraleFactor *
           mentorFactor *
-          staffFactor;
+          staffFactor *
+          venueFactor;
         if (rng.chance(chance)) {
           const keys = focusKeys(focus);
           const key = rng.pick(keys);
@@ -736,6 +794,12 @@ export function applyPostMatchConditions(
     team.lossStreak = outcome === 'loss' ? (team.lossStreak ?? 0) + 1 : 0;
   };
   for (const result of results) {
+    const home = clubById.get(result.homeClubId);
+    const away = clubById.get(result.awayClubId);
+    const derby = isDerbyClubs(home, away);
+    const margin = result.homeGoals - result.awayGoals;
+    if (home) applyFanResult(home, margin > 0 ? 'win' : margin < 0 ? 'loss' : 'draw', derby);
+    if (away) applyFanResult(away, margin < 0 ? 'win' : margin > 0 ? 'loss' : 'draw', derby);
     if (result.homeGoals > result.awayGoals) {
       recordOutcome(result.homeClubId, 'win');
       recordOutcome(result.awayClubId, 'loss');
@@ -750,7 +814,10 @@ export function applyPostMatchConditions(
 
   // International guests train and recover like domestic clubs so they stay match-fit
   // and tired domestic clubs are not punished twice in the Continental Cup.
+  const weather = currentWeather(world);
   for (const club of [...world.clubs, ...(world.internationalClubs ?? [])]) {
+    const venue = venueEffects(club);
+    const sky = weatherEffects(club, weather);
     const squadFocus = club.trainingFocus ?? 'balanced';
     // International guest clubs play their own domestic league too, so they do not
     // get a free rest week between Continental Cup rounds.
@@ -764,7 +831,8 @@ export function applyPostMatchConditions(
         p.fitness = clamp(
           p.fitness +
             (isGuestClub ? 0 : focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery) +
-            physioBonus,
+            physioBonus +
+            venue.recovery,
           0,
           100,
         );
@@ -819,7 +887,9 @@ export function applyPostMatchConditions(
           risk *
           (focus === 'fitness' ? inj.fitnessFocusMultiplier : 1) *
           injuryRiskMultiplier(p) *
-          physioInjuryMultiplier(club);
+          physioInjuryMultiplier(club) *
+          venue.injuryMultiplier *
+          sky.injuryMultiplier;
         if (rng.chance(injuryRoll)) {
           p.injuryMatches = rng.int(inj.minMatches, inj.maxMatches);
           p.morale = Math.round(clamp(p.morale - 8, moraleCfg.min, moraleCfg.max));
@@ -849,7 +919,11 @@ export function applyPostMatchConditions(
           p.morale = Math.round(clamp(p.morale + moraleBoost, moraleCfg.min, moraleCfg.max));
         }
       }
-      applyWeeklyTraining(club, rng, report);
+      applyWeeklyTraining(club, rng, report, venue.trainingMultiplier * sky.trainingMultiplier);
+      if (!isGuestClub) {
+        const reserve = playReserveRound(club, new Set(played.keys()), rng);
+        if (report && reserve) (report.reserves ??= {})[club.id] = reserve;
+      }
     }
   }
 }
@@ -1195,24 +1269,32 @@ export function advanceWorldToNextSeason(
         e.defaultPrize +
         e.seasonBonus +
         (relegated.has(club.id) ? e.relegationPayment : 0) -
-        academySeasonCost(acadLevel),
+        academySeasonCost(acadLevel) +
+        seasonTicketIncome(club),
     );
+    // Construction ordered last season is finished before the new season starts.
+    const built = completeConstruction(club);
     let level = facilityLevel(club);
     // AI clubs spend spare money on their facility. The managed club upgrades its own.
     if (club.id !== options.excludeClubId) {
-      const cost = facilityUpgradeCost(club);
+      const cost = facilityUpgradeCost(built);
       if (cost !== null && budget - cost >= e.aiFacilityUpgradeBuffer && rng.chance(e.aiFacilityUpgradeChance)) {
         level += 1;
         budget = roundMoney(budget - cost);
       }
     }
-    const rebuilt: Club = {
-      ...club,
+    let rebuilt: Club = {
+      ...built,
       division: nextClubDivision,
       roster: keptRoster,
       facilityLevel: level,
       budget,
+      venue: {
+        ...venueOf(built),
+        invested: venueOf(built).invested + (level > facilityLevel(club) ? facilityUpgradeCost(built)! : 0),
+      },
     };
+    if (club.id !== options.excludeClubId) rebuilt = aiVenueInvest(rebuilt, (p) => rng.chance(p));
     // Youth intake: every club gets young players each season. A better facility
     // gives a second player and raises their quality.
     // At academy level 1 the current annual intake is unchanged.
@@ -1320,5 +1402,39 @@ export function advanceWorldToNextSeason(
       competitions,
     },
     transferMarket,
+  };
+}
+
+/** The numbers the Venue screen compares before and after an upgrade. */
+export interface VenueSnapshot {
+  capacity: number;
+  attendance: number;
+  /** Gate plus venue income per home match (thousands of euros). */
+  matchDayIncome: number;
+  recovery: number;
+  /** Injury risk as a percentage of the base risk. */
+  injuryRisk: number;
+  /** Training quality as a percentage of the base quality. */
+  training: number;
+  /** Upkeep per round including the loan (thousands of euros). */
+  upkeep: number;
+}
+
+export function venueSnapshot(club: Club): VenueSnapshot {
+  const effects = venueEffects(club);
+  const attendance = homeCrowd(club);
+  const incomeFactor = club.division > 1 ? TUNING.economy.secondDivisionIncomeFactor : 1;
+  return {
+    capacity: effects.capacity,
+    attendance,
+    matchDayIncome: roundMoney(
+      attendance * TUNING.economy.ticketPrice * ticketPriceMultiplier(club) * incomeFactor +
+        effects.homeIncome -
+        hireFeeFor(club, 'league'),
+    ),
+    recovery: effects.recovery,
+    injuryRisk: Math.round(effects.injuryMultiplier * 100),
+    training: Math.round(effects.trainingMultiplier * 100),
+    upkeep: roundMoney(facilityUpkeep(club) + effects.upkeep + (venueOf(club).loan?.payment ?? 0)),
   };
 }

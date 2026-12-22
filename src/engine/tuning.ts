@@ -97,6 +97,54 @@ export const TUNING = {
     youthIntakeQualityUpFromLevel: 5,
     youthIntakeQualityDownBelowLevel: 2,
   },
+  venue: {
+    /** Seats by hall level 1-5. */
+    capacityByLevel: [1600, 1850, 2100, 2350, 2600] as readonly number[],
+    caps: { demand: 0.2, recovery: 5, injury: 0.18, training: 0.15, homeIncome: 5, homeAdvantage: 0.006 },
+    /** Below this condition, part effects are halved. */
+    wornBelow: 55,
+    conditionFloor: 40,
+    /** Cost and condition repair per round. */
+    maintenance: {
+      low: { cost: 0, repair: 0.4 },
+      normal: { cost: 0, repair: 1.2 },
+      high: { cost: 0.4, repair: 2.2 },
+    },
+    tenureUpkeep: { rental: 0, lease: 0.4, owned: 0.3 },
+    ownedFieldUpkeep: 0.15,
+    fieldPrice: 45,
+    leaseFee: 25,
+    ownHall: { price: 320, grantShare: 0.2, downPayment: 100, loanRounds: 90 },
+    /** Order: top division, National Cup, Continental Cup. */
+    requirements: [
+      { competition: 'Premier League', minLevel: 2, hireFee: 0.4 },
+      { competition: 'National Cup hosting', minLevel: 2, hireFee: 0.4 },
+      { competition: 'Continental Cup', minLevel: 3, hireFee: 0.8 },
+    ],
+    /** AI clubs keep this much budget after a venue purchase. */
+    aiBuffer: 130,
+  },
+  fans: {
+    /** Thousands of euros per member per season. */
+    seasonTicketPrice: 0.012,
+    merchPerMember: 0.0004,
+    shopBonus: 0.35,
+    shopMaxLevel: 3,
+    shopCost: 8,
+    minMembers: 80,
+    eventCooldownRounds: 3,
+  },
+  reserves: { prospectAge: 23, femaleProspectAge: 25, growthChance: 0.04, minPlayers: 4 },
+  calendar: {
+    maxFriendlies: 3,
+    friendlyIncome: 2,
+    friendlyFitnessCost: 6,
+    friendlyFormGain: 4,
+    friendlyInjuryRisk: 0.02,
+    winterRecovery: 20,
+    campCost: 12,
+    campGrowthChance: 0.35,
+  },
   finance: {
     /** Facility upkeep per level above 1 (thousands of euros per round). */
     facilityUpkeepPerLevel: 0.15,

@@ -24,6 +24,8 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: (p: { size?: number })
   { id: 'match', label: 'Match Day', icon: (p) => <IconPlay {...p} /> },
   { id: 'transfers', label: 'Transfers', icon: (p) => <IconCoin {...p} /> },
   { id: 'finances', label: 'Finances', icon: (p) => <IconCoin {...p} /> },
+  { id: 'venue', label: 'Venue & Fans', icon: (p) => <IconKorf {...p} /> },
+  { id: 'calendar', label: 'Calendar', icon: (p) => <IconHistory {...p} /> },
   { id: 'academy', label: 'Academy', icon: (p) => <IconUsers {...p} /> },
   { id: 'staff', label: 'Staff', icon: (p) => <IconTactics {...p} /> },
   { id: 'league', label: 'League', icon: (p) => <IconTrophy {...p} /> },

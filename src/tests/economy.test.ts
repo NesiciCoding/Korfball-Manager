@@ -186,19 +186,16 @@ async function runSeasons(seed: number, totalSeasons = 5) {
       divisionPreRolloverNet.set(comp.division, divisionEnd - (divisionStart.get(comp.division) ?? 0));
     }
 
-    const levelsBefore = new Map(world.clubs.map((c) => [c.id, c.facilityLevel ?? 1]));
+    const investedBefore = new Map(world.clubs.map((c) => [c.id, c.venue?.invested ?? 0]));
     world = advanceWorldToNextSeason(world, new SeededRng((world.seed ^ (s * 7919)) >>> 0)).world;
 
-    // Money spent on facility upgrades is an investment, not a running deficit.
+    // Money spent on hall levels and venue parts is an investment, not a running deficit.
+    // venue.invested counts both.
     const facilitySpentByClub = new Map<string, number>();
     for (const c of world.clubs) {
-      const before = levelsBefore.get(c.id) ?? 1;
-      const after = c.facilityLevel ?? 1;
-      for (let level = before; level < after; level++) {
-        const cost = TUNING.economy.facilityUpgradeCostBase * level;
-        facilitySpentByClub.set(c.id, (facilitySpentByClub.get(c.id) ?? 0) + cost);
-        facilitySpentByClubTotal.set(c.id, (facilitySpentByClubTotal.get(c.id) ?? 0) + cost);
-      }
+      const spent = (c.venue?.invested ?? 0) - (investedBefore.get(c.id) ?? 0);
+      facilitySpentByClub.set(c.id, spent);
+      facilitySpentByClubTotal.set(c.id, (facilitySpentByClubTotal.get(c.id) ?? 0) + spent);
     }
     const seasonEndTotal = world.clubs.reduce((sum, c) => sum + (c.budget ?? 0), 0);
     seasonNets.push(seasonEndTotal - seasonStartTotal + sumValues(facilitySpentByClub));
@@ -250,16 +247,20 @@ describe('Economy money flow', () => {
     const bills = eco.wagesByClub;
     // Budget change = match income + gate + sponsor - wages paid, for the two clubs in the match.
     const homeIncome = home.budget! - homeBefore + bills[home.id]!;
-    const homeBase = eco.gateByClub[home.id]! + eco.sponsorByClub[home.id]!;
+    const homeBase =
+      eco.gateByClub[home.id]! + eco.sponsorByClub[home.id]! + eco.merchByClub[home.id]! + eco.venueByClub[home.id]!;
     expect(eco.attendanceByClub[home.id]!).toBeGreaterThan(0);
     expect(eco.gateByClub[home.id]!).toBeGreaterThan(0);
     expect(homeIncome).toBeGreaterThanOrEqual(TUNING.economy.homeMatchIncomeMin + homeBase - 0.1);
     expect(homeIncome).toBeLessThanOrEqual(TUNING.economy.homeMatchIncomeMax + homeBase + 0.1);
     const awayIncome = away.budget! - awayBefore + bills[away.id]!;
-    expect(awayIncome).toBeCloseTo(Math.round((TUNING.economy.awayMatchIncome + eco.sponsorByClub[away.id]!) * 10) / 10, 6);
+    expect(awayIncome).toBeCloseTo(Math.round((TUNING.economy.awayMatchIncome + eco.sponsorByClub[away.id]! + eco.merchByClub[away.id]!) * 10) / 10, 6);
     // An idle club gets sponsor income and pays wages.
     expect(idle.budget!).toBeCloseTo(
-      Math.max(0, Math.round((idleBefore + eco.sponsorByClub[idle.id]! - bills[idle.id]!) * 10) / 10),
+      Math.max(
+        0,
+        Math.round((idleBefore + eco.sponsorByClub[idle.id]! + eco.merchByClub[idle.id]! - bills[idle.id]!) * 10) / 10,
+      ),
       6,
     );
   });

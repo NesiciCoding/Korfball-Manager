@@ -18,10 +18,14 @@ The match engine simulates indoor korfball on an official 40 × 20 m court with 
 - **Transfers and contracts.** Sign free agents, sell players, and get bids from AI clubs for your players. Players have contracts with an end season, can ask for a higher wage after a strong season, and leave for free when a contract runs out unless you renew it. AI clubs renew or release their own players too.
 - **Club economy.** Home match and gate income, attendance based on club tier and facility level, sponsor income, prize money, board bonuses, and player wages that scale with the division.
 - **Board and career.** The board sets a league target and a cup target every season. Results change the board confidence. Low confidence gives a warning. Zero confidence means a sacking, after which you can take a job at another club. The manager has a reputation score that grows with wins, targets met and trophies. Bigger clubs offer the manager a job at the end of a season, and the Dashboard shows the manager career record (seasons, titles, cups, win rate).
-- **Facilities and youth intake.** Upgrade the club facility for more fans, more home income, and more and better young players each season.
+- **Venue and campus.** Start in a rented municipal hall and field, then lease, buy your field, build your own hall and grow a campus. See it as an isometric drawing or a 3D model. Upgrades raise seats, income, recovery and training within small caps, and a better hall brings a better youth intake.
+- **Supporters.** Season tickets, fan mood, community events and merchandise.
+- **Calendar and reserves.** Preseason friendlies, a winter break with an optional training camp, and a reserve team that develops young and female players.
 - **News and history.** A league news digest, a round review after each round, season awards, honours and records (roll of honour, club honours, all-time top scorers) and past-season tables. The History page shows the club season-by-season record (position, points, top scorer, target result) and a manager career trophy case.
-- **Saves.** The game saves to IndexedDB, keeps multiple save slots, exports and imports JSON backups, and migrates older saves to the current format (v11).
+- **Saves.** The game saves to IndexedDB, keeps multiple save slots, exports and imports JSON backups, and migrates older saves to the current format (v18).
 - **Themes.** Three visual themes (Warm Indoor Arena, Sleek Tactical Dark Room, Crisp Editorial Daylight), table density options and a gender symbol option.
+
+A research prototype of a 3D match view opens with `?proto3d` in the address. See [docs/prototypes/3d-match.md](docs/prototypes/3d-match.md).
 
 ## Run locally
 

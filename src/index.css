@@ -155,3 +155,7 @@ body,
 ::-webkit-scrollbar-thumb:hover {
   background: var(--km-text-muted);
 }
+
+/* Clickable parts of the isometric venue drawing */
+.km-hotspot { cursor: pointer; }
+.km-hotspot:hover circle, .km-hotspot:focus-visible circle { stroke: var(--km-text); stroke-width: 0.7; }
