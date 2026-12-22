@@ -660,7 +660,9 @@ export function applyPostMatchConditions(
     }
   }
 
-  for (const club of world.clubs) {
+  // International guests train and recover like domestic clubs so they stay match-fit
+  // and tired domestic clubs are not punished twice in the Continental Cup.
+  for (const club of [...world.clubs, ...(world.internationalClubs ?? [])]) {
     const squadFocus = club.trainingFocus ?? 'balanced';
 
     for (const p of club.roster) {

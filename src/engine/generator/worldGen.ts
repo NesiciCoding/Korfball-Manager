@@ -157,14 +157,14 @@ const INTERNATIONAL_TEMPLATES: ReadonlyArray<{
   founded: number;
   tier: number;
 }> = [
-  { name: 'Antwerp Korfbal', country: 'Belgium', city: 'Antwerp', arena: 'Lotto Arena', code: 'ANT', primaryColor: '#c8102e', secondaryColor: '#ffffff', founded: 1954, tier: 4 },
+  { name: 'Antwerp Korfbal', country: 'Belgium', city: 'Antwerp', arena: 'Lotto Arena', code: 'ANT', primaryColor: '#c8102e', secondaryColor: '#ffffff', founded: 1954, tier: 3 },
   { name: 'Keulen Korfball', country: 'Germany', city: 'Cologne', arena: 'Lanxess Halle', code: 'KEU', primaryColor: '#1f3a93', secondaryColor: '#f4d03f', founded: 1961, tier: 4 },
-  { name: 'Lille Korf Club', country: 'France', city: 'Lille', arena: 'Palais Saint-Sauveur', code: 'LIL', primaryColor: '#e63946', secondaryColor: '#1d3557', founded: 1968, tier: 5 },
-  { name: 'Londen Korfball', country: 'England', city: 'London', arena: 'Copper Box Arena', code: 'LON', primaryColor: '#00247d', secondaryColor: '#cf142b', founded: 1972, tier: 5 },
-  { name: 'Kopenhagen KC', country: 'Denmark', city: 'Copenhagen', arena: 'Royal Arena', code: 'KOB', primaryColor: '#a8192e', secondaryColor: '#ffffff', founded: 1948, tier: 4 },
-  { name: 'Wenen Korfball', country: 'Austria', city: 'Vienna', arena: 'Wiener Stadthalle', code: 'WEN', primaryColor: '#d90429', secondaryColor: '#edf2f4', founded: 1959, tier: 3 },
-  { name: 'Barcelona Korf', country: 'Spain', city: 'Barcelona', arena: 'Palau Blaugrana', code: 'BAR', primaryColor: '#a50044', secondaryColor: '#004d98', founded: 1976, tier: 5 },
-  { name: 'Malmö Korfball', country: 'Sweden', city: 'Malmö', arena: 'Malmö Arena', code: 'MAL', primaryColor: '#006aa7', secondaryColor: '#fecc00', founded: 1966, tier: 4 },
+  { name: 'Lille Korf Club', country: 'France', city: 'Lille', arena: 'Palais Saint-Sauveur', code: 'LIL', primaryColor: '#e63946', secondaryColor: '#1d3557', founded: 1968, tier: 4 },
+  { name: 'Londen Korfball', country: 'England', city: 'London', arena: 'Copper Box Arena', code: 'LON', primaryColor: '#00247d', secondaryColor: '#cf142b', founded: 1972, tier: 4 },
+  { name: 'Kopenhagen KC', country: 'Denmark', city: 'Copenhagen', arena: 'Royal Arena', code: 'KOB', primaryColor: '#a8192e', secondaryColor: '#ffffff', founded: 1948, tier: 3 },
+  { name: 'Wenen Korfball', country: 'Austria', city: 'Vienna', arena: 'Wiener Stadthalle', code: 'WEN', primaryColor: '#d90429', secondaryColor: '#edf2f4', founded: 1959, tier: 2 },
+  { name: 'Barcelona Korf', country: 'Spain', city: 'Barcelona', arena: 'Palau Blaugrana', code: 'BAR', primaryColor: '#a50044', secondaryColor: '#004d98', founded: 1976, tier: 4 },
+  { name: 'Malmö Korfball', country: 'Sweden', city: 'Malmö', arena: 'Malmö Arena', code: 'MAL', primaryColor: '#006aa7', secondaryColor: '#fecc00', founded: 1966, tier: 3 },
 ];
 
 /** Creates the 8 international guest clubs that enter the Continental Cup. */
