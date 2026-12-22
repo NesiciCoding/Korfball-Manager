@@ -119,6 +119,27 @@ export const TUNING = {
     seasonAgeFactorVeteran: 0.45,
     retireAge: 36,
   },
+  contracts: {
+    /** Initial contract length in seasons for new players (min and max, inclusive). */
+    initialMinYears: 2,
+    initialMaxYears: 4,
+    /** Contract length offered on renewal, in seasons. */
+    renewalYears: 3,
+    /** Wage multiplier a player asks for after a strong season. */
+    strongSeasonWageMultiplier: 1.25,
+    /** Wage multiplier a player asks for after a normal season. */
+    normalWageMultiplier: 1.05,
+    /** Chance an AI club renews an expiring player instead of releasing them. */
+    aiRenewChance: 0.8,
+    /** AI clubs never release an expiring player when the gender group is this small or smaller. */
+    aiReleaseMinSquadPerGender: 7,
+    /** Matches a player needs for a season to count as a strong season. */
+    strongSeasonMinMatches: 8,
+    /** Average match rating that counts as a strong season. */
+    strongSeasonMinRating: 6.8,
+    /** Goals that count as a strong season. */
+    strongSeasonMinGoals: 10,
+  },
   injuries: {
     riskLowFitness: 0.055,
     riskMidFitness: 0.022,
