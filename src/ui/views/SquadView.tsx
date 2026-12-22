@@ -7,6 +7,7 @@ import {
   facilityUpgradeCost,
   getOverallRating,
   isContractExpired,
+  PLAYER_TRAIT_INFO,
   playerWage,
   renewalWageDemand,
   TRAINING_OPTIONS,
@@ -587,6 +588,25 @@ export function SquadView() {
               </div>
             </div>
           </div>
+
+          {selectedPlayer.traits && selectedPlayer.traits.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {selectedPlayer.traits.map((trait) => (
+                <span
+                  key={trait}
+                  title={PLAYER_TRAIT_INFO[trait].description}
+                  className="rounded border px-1.5 py-0.5 text-[10px] font-bold"
+                  style={{
+                    backgroundColor: 'var(--km-surface)',
+                    borderColor: 'var(--km-accent)',
+                    color: 'var(--km-accent)',
+                  }}
+                >
+                  {PLAYER_TRAIT_INFO[trait].label}
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="mt-2 rounded border p-2.5 text-[11px]" style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}>
             <div className="flex items-center justify-between">

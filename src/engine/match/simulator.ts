@@ -22,6 +22,7 @@ import type {
 } from '../types';
 import { buildDefaultTactics } from '../season/aiManager';
 import { commentary } from './commentary';
+import { hotheadFoulMultiplier } from '../traits';
 import { getSetPieceSpot, resolveFreePassPlay, resolvePenalty } from './setPieces';
 import {
   clampToZone,
@@ -986,7 +987,7 @@ export class KorfballMatchSimulator {
 
     // 1. Check if a foul occurs during physical ball pressure / cutting.
     const pressScale = 0.72 + (defSliders.pressIntensity / 100) * 0.58;
-    const foulProb = 0.0068 * defMod.foulRiskMult * pressScale;
+    const foulProb = 0.0068 * defMod.foulRiskMult * pressScale * hotheadFoulMultiplier(defPlayer);
     if (defState && defPlayer && this.rng.chance(foulProb)) {
       this.teamStats[defTeam].foulsCommitted++;
       this.playerStats[defState.playerId]!.foulsCommitted++;
