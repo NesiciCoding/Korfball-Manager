@@ -24,5 +24,6 @@ export * from './season/scouting';
 export * from './season/board';
 export * from './season/finance';
 export * from './season/academy';
+export * from './season/transfers';
 export * from './generator/names';
 export * from './generator/worldGen';

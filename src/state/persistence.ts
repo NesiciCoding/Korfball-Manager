@@ -16,6 +16,8 @@ import type {
   TrainingGain,
   TransferListing,
   YouthProspect,
+  LoanDeal,
+  TransferNegotiation,
 } from '../engine';
 import {
   buildDefaultTactics,
@@ -41,7 +43,7 @@ import {
   selectContinentalParticipants,
 } from '../engine';
 
-export const SAVE_VERSION = 14;
+export const SAVE_VERSION = 15;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -207,6 +209,12 @@ export interface SaveGameData {
   youthScoutSeason?: number;
   /** Key `<season>:<round>` of the last youth match played. */
   youthLastMatchKey?: string;
+  /** Transfer negotiations with other clubs. */
+  transferNegotiations?: TransferNegotiation[];
+  /** Active loan deals. */
+  loanDeals?: LoanDeal[];
+  /** Key of the last round where AI transfer business was run. */
+  lastAiTransferKey?: string;
 }
 
 export interface SaveSlotMeta {
@@ -500,6 +508,9 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     youthProspects: save.youthProspects ?? [],
     youthScoutSeason: save.youthScoutSeason,
     youthLastMatchKey: save.youthLastMatchKey,
+    transferNegotiations: save.transferNegotiations ?? [],
+    loanDeals: save.loanDeals ?? [],
+    lastAiTransferKey: save.lastAiTransferKey,
     world,
   };
   if (!migrated.transferMarket || migrated.transferMarket.length === 0) {
@@ -620,6 +631,9 @@ export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameD
       youthProspects: parsed.youthProspects,
       youthScoutSeason: parsed.youthScoutSeason,
       youthLastMatchKey: parsed.youthLastMatchKey,
+      transferNegotiations: parsed.transferNegotiations,
+      loanDeals: parsed.loanDeals,
+      lastAiTransferKey: parsed.lastAiTransferKey,
     });
     return { ok: true, data: normalized };
   } catch (err) {
