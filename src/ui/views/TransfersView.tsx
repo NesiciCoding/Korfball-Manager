@@ -406,7 +406,15 @@ export function TransfersView() {
                         }
                         className="rounded border px-2 py-1 text-[10px] font-bold disabled:opacity-40"
                         style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
-                        title={window.open ? 'Loan out for the rest of the season' : 'Transfer window is closed'}
+                        title={
+                          !window.open
+                            ? 'Transfer window is closed'
+                            : injured
+                              ? 'Injured players cannot be loaned out'
+                              : count <= 5
+                                ? 'Keep at least 5 players of each gender'
+                                : 'Loan out for the rest of the season'
+                        }
                       >
                         Loan out
                       </button>

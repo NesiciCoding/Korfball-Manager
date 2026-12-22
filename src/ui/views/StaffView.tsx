@@ -86,7 +86,7 @@ export function StaffView() {
         <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
           Current Effects
         </h2>
-        <div className="mt-2 grid gap-1 text-xs sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-2 grid gap-x-8 gap-y-1 text-xs sm:grid-cols-2 lg:grid-cols-3">
           {effectRows.map(([label, value]) => (
             <div key={label} className="flex justify-between gap-2">
               <span style={{ color: 'var(--km-text-muted)' }}>{label}</span>
@@ -180,10 +180,8 @@ export function StaffView() {
       </div>
 
       <p className="text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
-        Staff wages are shown in the weekly budget report on the Finances page. Staff ratings run from 1 to 5 and
-        higher ratings cost more per week. Maximum staff budget is checked against your club budget.
-        {' '}
-        (Current budget effect is included in each round wage bill.)
+        Staff wages are paid every round and appear in the weekly budget report on the Finances page. Ratings run
+        from 1 to 5; a higher rating costs more.
       </p>
     </div>
   );

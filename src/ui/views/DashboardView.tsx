@@ -355,7 +355,7 @@ export function DashboardView() {
               <div className="mt-1 space-y-1 text-xs">
                 {roundReview.matchIncome !== undefined && (
                   <div>
-                    Match income: <strong>€{roundReview.matchIncome}k</strong>
+                    Match income (excl. tickets): <strong>€{roundReview.matchIncome}k</strong>
                   </div>
                 )}
                 <div>
@@ -567,7 +567,7 @@ export function DashboardView() {
           { label: 'League Position', value: myRank > 0 ? `#${myRank}` : '-', sub: `${myRow?.points ?? 0} pts (${myRow?.won ?? 0}-${myRow?.drawn ?? 0}-${myRow?.lost ?? 0})`, tone: undefined as string | undefined },
           { label: 'Goal Difference', value: `${(myRow?.goalDifference ?? 0) >= 0 ? '+' : ''}${myRow?.goalDifference ?? 0}`, sub: `${myRow?.goalsFor ?? 0} GF / ${myRow?.goalsAgainst ?? 0} GA`, tone: undefined as string | undefined },
           { label: 'Squad Avg OVR', value: String(avgSquadOvr), sub: `${femalesCount}F / ${malesCount}M (${club.roster.length} total)`, tone: undefined as string | undefined },
-          { label: 'Club Tier / Arena', value: `T${club.tier}`, sub: club.identity.arena, tone: undefined as string | undefined },
+          { label: 'Club Tier / Arena', value: `Tier ${club.tier}`, sub: club.identity.arena, tone: undefined as string | undefined },
           { label: 'Board Confidence', value: String(confidence), sub: lowConfidence ? 'Low: board warning' : 'Board trust (0-100)', tone: lowConfidence ? 'var(--km-bad)' : undefined },
         ].map((kpi) => (
           <div
