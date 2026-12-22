@@ -13,6 +13,7 @@ import {
   getLeagueCompetitions,
   getPromotionPlayoffCompetition,
   getSuperCupCompetition,
+  isDerbyClubs,
   TUNING,
 } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
@@ -21,6 +22,19 @@ import { ClubBadge, GenderBadge, MatchRatingPill, RatingPill } from '../componen
 import { IconClose } from '../components/Icons';
 
 type LeagueTab = 'standings' | 'fixtures' | 'cup' | 'continental' | 'scorers' | 'playoffs' | 'awards' | 'honours';
+
+function DerbyTag({ home, away }: { home: { id: string; rivalClubId?: string }; away: { id: string; rivalClubId?: string } }) {
+  if (!isDerbyClubs(home, away)) return null;
+  return (
+    <span
+      className="ml-1 rounded border px-1 py-0 text-[9px] font-black uppercase"
+      style={{ borderColor: 'var(--km-accent)', color: 'var(--km-accent)' }}
+      title="Derby match"
+    >
+      Derby
+    </span>
+  );
+}
 
 export function LeagueView() {
   const activeSave = useGameStore((s) => s.activeSave);
@@ -297,7 +311,10 @@ export function LeagueView() {
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     <ClubBadge identity={h.identity} size={24} />
-                    <span className="truncate text-xs font-bold">{h.name}</span>
+                    <span className="truncate text-xs font-bold">
+                      {h.name}
+                      <DerbyTag home={h} away={a} />
+                    </span>
                   </div>
                   <div className="shrink-0 text-center">
                     {f.played && f.result ? (
@@ -383,7 +400,10 @@ export function LeagueView() {
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       <ClubBadge identity={h.identity} size={24} />
-                      <span className="truncate text-xs font-bold">{h.name}</span>
+                      <span className="truncate text-xs font-bold">
+                      {h.name}
+                      <DerbyTag home={h} away={a} />
+                    </span>
                     </div>
                     <div className="shrink-0 text-center">
                       {sf.played && sf.result ? (
@@ -475,7 +495,10 @@ export function LeagueView() {
                           >
                             <div className="flex min-w-0 flex-1 items-center gap-2">
                               <ClubBadge identity={h.identity} size={24} />
-                              <span className="truncate text-xs font-bold">{h.name}</span>
+                              <span className="truncate text-xs font-bold">
+                      {h.name}
+                      <DerbyTag home={h} away={a} />
+                    </span>
                             </div>
                             <div className="shrink-0 text-center">
                               {f.played && f.result ? (
@@ -615,6 +638,7 @@ export function LeagueView() {
                             <ClubBadge identity={h.identity} size={24} />
                             <span className="truncate text-xs font-bold">
                               {h.name}
+                              <DerbyTag home={h} away={a} />
                               {h.country && (
                                 <span className="ml-1 text-[10px] font-normal" style={{ color: 'var(--km-text-muted)' }}>
                                   ({h.country})

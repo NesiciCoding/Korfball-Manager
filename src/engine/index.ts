@@ -26,5 +26,6 @@ export * from './season/finance';
 export * from './season/academy';
 export * from './season/transfers';
 export * from './season/staff';
+export * from './season/rivalries';
 export * from './generator/names';
 export * from './generator/worldGen';

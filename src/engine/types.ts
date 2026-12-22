@@ -202,6 +202,8 @@ export interface Club {
   academyLevel?: number;
   /** Non-playing staff members (one per role). */
   staff?: StaffMember[];
+  /** Local rival club id for derby matches. */
+  rivalClubId?: string;
   trainingFocus?: TrainingFocus;
   /** Facility level (1-5). Higher levels add home match income. */
   facilityLevel?: number;

@@ -250,6 +250,14 @@ export function DashboardView() {
                   : roundReview.isPlayoff
                     ? 'Playoff'
                     : `Round ${roundReview.round}`}{' '}
+                {roundReview.isDerby && (
+                  <span
+                    className="rounded border px-1 py-0 text-[9px] font-black uppercase"
+                    style={{ borderColor: 'var(--km-accent)', color: 'var(--km-accent)' }}
+                  >
+                    Derby
+                  </span>
+                )}{' '}
               review
             </h2>
             <button

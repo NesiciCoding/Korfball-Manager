@@ -22,6 +22,7 @@ import type {
 import {
   buildDefaultTactics,
   CLUB_TEMPLATES,
+  computeRivalPairs,
   TUNING,
   createClubRoster,
   createManagerCareer,
@@ -43,7 +44,7 @@ import {
   selectContinentalParticipants,
 } from '../engine';
 
-export const SAVE_VERSION = 16;
+export const SAVE_VERSION = 17;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -97,6 +98,8 @@ export interface RoundReview {
   sponsorDealNet?: number;
   /** Staff wages paid by the managed club for this round (thousands of euros). */
   staffWages?: number;
+  /** True when the managed club played a derby this round. */
+  isDerby?: boolean;
 }
 
 export type ThemeId = 'arena' | 'tactical' | 'editorial';
@@ -366,6 +369,7 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     sponsorDeals: club.sponsorDeals ?? [],
     academyLevel: club.academyLevel ?? 1,
     staff: club.staff ?? [],
+    rivalClubId: club.rivalClubId,
     roster: club.roster.map((player, playerIdx) => ({
       ...player,
       contractEnd:
@@ -423,6 +427,14 @@ export function migrateSave(save: SaveGameData): SaveGameData {
           leagueFixturePrefix(2),
         ),
       });
+    }
+  }
+
+  // Saves before v17 did not store a local rival per club.
+  const rivalPairs = computeRivalPairs(world.clubs);
+  for (const club of world.clubs) {
+    if (!club.rivalClubId || !world.clubs.some((c) => c.id === club.rivalClubId)) {
+      club.rivalClubId = rivalPairs[club.id];
     }
   }
 

@@ -8,6 +8,7 @@ import {
   academyQualityBoost,
   academySeasonCost,
 } from './academy';
+import { isDerbyClubs } from './rivalries';
 import {
   assistantTrainingMultiplier,
   physioInjuryMultiplier,
@@ -279,13 +280,18 @@ export function facilityUpgradeCost(club: Pick<Club, 'facilityLevel'>): number |
 /** Home attendance for a club: strength tier, facility level and a cup bonus. */
 export function expectedAttendance(
   club: Pick<Club, 'tier' | 'facilityLevel'>,
-  options: { cup?: boolean } = {},
+  options: { cup?: boolean; derby?: boolean } = {},
 ): number {
   const eco = TUNING.economy;
+  const rival = TUNING.rivalries;
   const base = eco.attendanceBaseByTier[club.tier] ?? 900;
   const facilityMul = 1 + eco.attendanceFacilityBonus * (facilityLevel(club) - 1);
-  const cupMul = options.cup ? 1 + eco.attendanceCupBonus : 1;
-  return Math.round(base * facilityMul * cupMul);
+  // Derby and cup/continental bonuses stack only up to the cup bonus cap.
+  const specialBonus = Math.min(
+    rival.maxSpecialAttendanceBonus,
+    (options.cup ? eco.attendanceCupBonus : 0) + (options.derby ? rival.attendanceBonus : 0),
+  );
+  return Math.round(base * facilityMul * (1 + specialBonus));
 }
 
 /** Sponsor income per round for a club (thousands of euros). */
@@ -348,15 +354,21 @@ export function applyRoundEconomy(
     );
     const awayIncome = Math.round(eco.awayMatchIncome * incomeFactor(res.awayClubId));
     const homeClub = clubById.get(res.homeClubId);
+    const awayClub = clubById.get(res.awayClubId);
+    const derby = isDerbyClubs(homeClub, awayClub);
     let gate = 0;
     if (homeClub) {
       // Ticket pricing changes demand: cheaper tickets fill more seats.
       const attendance = Math.round(
-        expectedAttendance(homeClub, { cup: cupHome.has(homeClub.id) }) * ticketDemandFactor(homeClub),
+        expectedAttendance(homeClub, { cup: cupHome.has(homeClub.id), derby }) *
+          ticketDemandFactor(homeClub),
       );
       attendanceByClub[homeClub.id] = (attendanceByClub[homeClub.id] ?? 0) + attendance;
+      const gateMul = derby
+        ? 1 + Math.min(TUNING.rivalries.gateBonus, TUNING.rivalries.maxSpecialGateBonus)
+        : 1;
       gate = roundMoney(
-        attendance * eco.ticketPrice * ticketPriceMultiplier(homeClub) * incomeFactor(homeClub.id),
+        attendance * eco.ticketPrice * ticketPriceMultiplier(homeClub) * incomeFactor(homeClub.id) * gateMul,
       );
       gateByClub[homeClub.id] = roundMoney((gateByClub[homeClub.id] ?? 0) + gate);
     }
@@ -707,6 +719,9 @@ export function applyPostMatchConditions(
   const inj = TUNING.injuries;
   const moraleCfg = TUNING.morale;
   // Map every player who played this round to their match result and team side.
+  const allClubs = new Map(
+    [...world.clubs, ...(world.internationalClubs ?? [])].map((c) => [c.id, c]),
+  );
   const played = new Map<string, { result: MatchResult; side: 'home' | 'away' }>();
   for (const result of results) {
     for (const [playerId, ps] of Object.entries(result.playerStats)) {
@@ -782,6 +797,12 @@ export function applyPostMatchConditions(
         if (minutes >= moraleCfg.playingTimeMinutes) moraleDelta += moraleCfg.playingTimeBonus;
         if (!won && !drew && (club.lossStreak ?? 0) >= moraleCfg.lossStreakThreshold) {
           moraleDelta -= moraleCfg.lossStreakExtraDrop;
+        }
+        const opponentId = side === 'home' ? result.awayClubId : result.homeClubId;
+        const opponentClub = allClubs.get(opponentId);
+        if (opponentClub && isDerbyClubs(club, opponentClub)) {
+          if (won) moraleDelta += TUNING.rivalries.moraleWinBonus;
+          else if (!drew) moraleDelta -= TUNING.rivalries.moraleLossDrop;
         }
         p.morale = Math.round(clamp(p.morale + moraleDelta + ratingDelta * 0.4, moraleCfg.min, moraleCfg.max));
         if (p.morale < moraleCfg.lowThreshold) {
