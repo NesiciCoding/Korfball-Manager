@@ -28,8 +28,10 @@ export function SquadView() {
   const upgradeFacility = useGameStore((s) => s.upgradeFacility);
   const markOnboardingStep = useGameStore((s) => s.markOnboardingStep);
   const renewPlayerContract = useGameStore((s) => s.renewPlayerContract);
+  const setPlayerTrainingFocus = useGameStore((s) => s.setPlayerTrainingFocus);
   const [facilityNotice, setFacilityNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [contractNotice, setContractNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [trainingNotice, setTrainingNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [genderFilter, setGenderFilter] = useState<'ALL' | Gender>('ALL');
   const [roleFilter, setRoleFilter] = useState<'ALL' | PlayerRole>('ALL');
@@ -120,6 +122,22 @@ export function SquadView() {
     const res = await renewPlayerContract(playerId);
     setContractNotice({ ok: res.ok, text: res.message });
   };
+  const handlePersonalFocus = async (playerId: string, focus: TrainingFocus | null) => {
+    const res = await setPlayerTrainingFocus(playerId, focus);
+    setTrainingNotice({ ok: res.ok, text: res.message });
+  };
+  const squadFocusLabel = TRAINING_OPTIONS.find((o) => o.id === (club.trainingFocus ?? 'balanced'))?.label ?? 'Balanced';
+  const lastReview =
+    activeSave.roundReview && activeSave.roundReview.seasonNumber === activeSave.world.seasonNumber
+      ? activeSave.roundReview
+      : undefined;
+  const improvementByPlayer = new Map<string, Array<{ attribute: string; amount: number }>>();
+  for (const gain of lastReview?.trainingGains ?? []) {
+    if (gain.clubId !== club.id || gain.amount <= 0) continue;
+    const list = improvementByPlayer.get(gain.playerId) ?? [];
+    list.push({ attribute: gain.attribute, amount: gain.amount });
+    improvementByPlayer.set(gain.playerId, list);
+  }
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -238,6 +256,50 @@ export function SquadView() {
           </span>
         </div>
 
+        {/* Weekly training report */}
+        <div
+          className="km-card flex flex-wrap items-center gap-2 rounded-lg border"
+          style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
+          aria-label="Weekly training report"
+        >
+          <div className="mr-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+              Weekly Training Report{lastReview ? ` · Round ${lastReview.round}` : ''}
+            </div>
+            <div className="text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+              Players who improved in the last round. Pick a player to set a personal training plan.
+            </div>
+          </div>
+          {improvementByPlayer.size === 0 ? (
+            <span className="text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+              No improvements yet. Play a round to see who improved.
+            </span>
+          ) : (
+            <ul className="flex flex-wrap gap-1.5 text-[11px]">
+              {[...improvementByPlayer.entries()].map(([playerId, gains]) => {
+                const player = club.roster.find((p) => p.id === playerId);
+                return (
+                  <li
+                    key={playerId}
+                    className="rounded border px-1.5 py-0.5"
+                    style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+                  >
+                    <strong>{player ? `${player.firstName} ${player.lastName}` : 'Player'}</strong>{' '}
+                    {gains.map((g) => (
+                      <span key={g.attribute} className="ml-1">
+                        <span className="capitalize">{g.attribute}</span>{' '}
+                        <span className="font-mono font-bold" style={{ color: 'var(--km-good)' }}>
+                          +{g.amount}
+                        </span>
+                      </span>
+                    ))}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
         {/* Club Facility */}
         <div
           className="km-card flex flex-wrap items-center gap-2 rounded-lg border"
@@ -316,6 +378,7 @@ export function SquadView() {
                   </button>
                 </th>
                 <th className="px-1.5 py-2 text-right">Contract</th>
+                <th className="px-1.5 py-2">Training</th>
                 {preset === 'overview' && (
                   <>
                     <th className="px-1.5 py-2 text-right">
@@ -425,6 +488,11 @@ export function SquadView() {
                       title={`Contract ends after season ${contractEndOf(p, seasonNumber)}`}
                     >
                       S{contractEndOf(p, seasonNumber)}
+                    </td>
+                    <td className="km-row px-1.5 text-[11px]" title="Training focus">
+                      {p.trainingFocus
+                        ? TRAINING_OPTIONS.find((o) => o.id === p.trainingFocus)?.label ?? p.trainingFocus
+                        : 'Squad'}
                     </td>
 
                     {preset === 'overview' && (
@@ -557,6 +625,66 @@ export function SquadView() {
                 : ' (at potential)'}
               {selectedStartAttrs ? ' · +/− shows change since season start' : ''}
             </div>
+          </div>
+
+          <div className="mt-2 rounded border p-2.5 text-[11px]" style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+                Training plan
+              </span>
+              <span className="font-mono text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+                {selectedPlayer.trainingFocus ? 'Personal' : `Squad: ${squadFocusLabel}`}
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              <button
+                type="button"
+                aria-pressed={!selectedPlayer.trainingFocus}
+                onClick={() => void handlePersonalFocus(selectedPlayer.id, null)}
+                className="rounded border px-2 py-0.5 text-[10px] font-bold"
+                style={{
+                  backgroundColor: !selectedPlayer.trainingFocus ? 'var(--km-accent)' : 'var(--km-bg-elevated)',
+                  color: !selectedPlayer.trainingFocus ? 'var(--km-accent-ink)' : 'var(--km-text)',
+                  borderColor: !selectedPlayer.trainingFocus ? 'var(--km-accent)' : 'var(--km-border)',
+                }}
+              >
+                Squad
+              </button>
+              {TRAINING_OPTIONS.map((o) => {
+                const active = selectedPlayer.trainingFocus === o.id;
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    title={o.description}
+                    aria-pressed={active}
+                    onClick={() => void handlePersonalFocus(selectedPlayer.id, o.id)}
+                    className="rounded border px-2 py-0.5 text-[10px] font-bold"
+                    style={{
+                      backgroundColor: active ? 'var(--km-accent)' : 'var(--km-bg-elevated)',
+                      color: active ? 'var(--km-accent-ink)' : 'var(--km-text)',
+                      borderColor: active ? 'var(--km-accent)' : 'var(--km-border)',
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-1 text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+              {selectedPlayer.trainingFocus
+                ? TRAINING_OPTIONS.find((o) => o.id === selectedPlayer.trainingFocus)?.description
+                : 'Follows the club focus. Pick a focus for a personal plan.'}
+            </div>
+            {trainingNotice && (
+              <div
+                role="status"
+                className="mt-1.5 text-[10px] font-semibold"
+                style={{ color: trainingNotice.ok ? 'var(--km-good)' : 'var(--km-bad)' }}
+              >
+                {trainingNotice.text}
+              </div>
+            )}
           </div>
 
           <div className="mt-2 rounded border p-2.5 text-[11px]" style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}>

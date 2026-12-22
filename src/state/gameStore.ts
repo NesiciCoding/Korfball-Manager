@@ -8,6 +8,7 @@ import {
   applyRoundEconomy,
   applySeasonPrizeMoney,
   buildDefaultTactics,
+  TRAINING_OPTIONS,
   buildScoutReport,
   computeSeasonAwards,
   computeStandings,
@@ -267,6 +268,11 @@ interface GameStoreState {
 
   updateManagedTactics: (nextTactics: TeamTactics) => Promise<{ ok: boolean; errors: string[] }>;
   setTrainingFocus: (focus: TrainingFocus) => Promise<void>;
+  /** Gives one player a personal training focus, or null to follow the club focus again. */
+  setPlayerTrainingFocus: (
+    playerId: string,
+    focus: TrainingFocus | null,
+  ) => Promise<{ ok: boolean; message: string }>;
   /** Marks one step of the first-week guide as done. */
   markOnboardingStep: (step: keyof OnboardingState) => Promise<void>;
   /** Gives a managed player a new contract with the requested wage and end season. */
@@ -452,6 +458,41 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     };
     await putSaveGame(updatedSave);
     set({ activeSave: updatedSave, statusMessage: `Training focus set to ${focus}.` });
+  },
+
+  setPlayerTrainingFocus: async (playerId, focus) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const player = club.roster.find((p) => p.id === playerId);
+    if (!player) return { ok: false, message: 'Player not found.' };
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id
+            ? {
+                ...c,
+                roster: c.roster.map((p) => {
+                  if (p.id !== playerId) return p;
+                  const next = { ...p };
+                  if (focus) next.trainingFocus = focus;
+                  else delete next.trainingFocus;
+                  return next;
+                }),
+              }
+            : c,
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const label = focus ? TRAINING_OPTIONS.find((o) => o.id === focus)?.label ?? focus : 'club focus';
+    const message = `${player.firstName} ${player.lastName} now trains with the ${label} focus.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
   },
 
   markOnboardingStep: async (step) => {
