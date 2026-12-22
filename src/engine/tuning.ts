@@ -158,6 +158,18 @@ export const TUNING = {
     seasonAgeFactorVeteran: 0.45,
     retireAge: 36,
   },
+  staff: {
+    /** Weekly wage by rating (thousands of euros per round). */
+    wageByRating: { 1: 1, 2: 2, 3: 3.5, 4: 5.5, 5: 8 } as Record<number, number>,
+    /** Training chance bonus per assistant coach rating point. */
+    assistantTrainingPerRating: 0.03,
+    /** Extra fitness recovery per physio rating point. */
+    physioRecoveryPerRating: 0.4,
+    /** Injury risk reduction per physio rating point. */
+    physioInjuryReductionPerRating: 0.04,
+    /** Scouting accuracy points per scout rating point. */
+    scoutAccuracyPerRating: 0.6,
+  },
   transfers: {
     /** Pre-season window is open through this round. */
     preseasonThroughRound: 2,

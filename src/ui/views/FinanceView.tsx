@@ -162,6 +162,10 @@ export function FinanceView() {
                 <span>Facility upkeep</span>
                 <strong style={{ color: 'var(--km-bad)' }}>-€{review.upkeep ?? 0}k</strong>
               </div>
+              <div className="flex justify-between">
+                <span>Staff wages</span>
+                <strong style={{ color: 'var(--km-bad)' }}>-€{review.staffWages ?? 0}k</strong>
+              </div>
               <div className="flex justify-between border-t pt-1" style={{ borderColor: 'var(--km-border)' }}>
                 <span>Net this round</span>
                 <strong>
@@ -170,7 +174,8 @@ export function FinanceView() {
                       (review.gateIncome ?? 0) +
                       (review.sponsorIncome ?? 0) -
                       review.wagesPaid -
-                      (review.upkeep ?? 0),
+                      (review.upkeep ?? 0) -
+                      (review.staffWages ?? 0),
                   )}k
                 </strong>
               </div>

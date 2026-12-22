@@ -43,7 +43,7 @@ import {
   selectContinentalParticipants,
 } from '../engine';
 
-export const SAVE_VERSION = 15;
+export const SAVE_VERSION = 16;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -95,6 +95,8 @@ export interface RoundReview {
   }>;
   /** Net sponsor deal bonus (bonuses minus cuts) for the managed club. */
   sponsorDealNet?: number;
+  /** Staff wages paid by the managed club for this round (thousands of euros). */
+  staffWages?: number;
 }
 
 export type ThemeId = 'arena' | 'tactical' | 'editorial';
@@ -363,6 +365,7 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     ticketPriceId: club.ticketPriceId ?? 'standard',
     sponsorDeals: club.sponsorDeals ?? [],
     academyLevel: club.academyLevel ?? 1,
+    staff: club.staff ?? [],
     roster: club.roster.map((player, playerIdx) => ({
       ...player,
       contractEnd:

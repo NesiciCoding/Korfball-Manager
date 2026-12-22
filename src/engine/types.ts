@@ -159,6 +159,22 @@ export interface AiTransferRecord {
   fee: number;
 }
 
+export type StaffRoleId = 'assistant' | 'physio' | 'scout' | 'youth_trainer';
+
+export interface StaffMember {
+  id: string;
+  role: StaffRoleId;
+  name: string;
+  /** Rating 1-5. */
+  rating: number;
+  /** Wage in thousands of euros per round. */
+  weeklyWage: number;
+}
+
+export interface StaffCandidate extends StaffMember {
+  role: StaffRoleId;
+}
+
 export interface ClubIdentity {
   primaryColor: string;
   secondaryColor: string;
@@ -184,6 +200,8 @@ export interface Club {
   /** Current weekly training focus. */
   /** Academy level (1-5). Higher levels cost money each season and improve youth intake. */
   academyLevel?: number;
+  /** Non-playing staff members (one per role). */
+  staff?: StaffMember[];
   trainingFocus?: TrainingFocus;
   /** Facility level (1-5). Higher levels add home match income. */
   facilityLevel?: number;

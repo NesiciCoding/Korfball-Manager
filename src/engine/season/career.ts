@@ -9,6 +9,13 @@ import {
   academySeasonCost,
 } from './academy';
 import {
+  assistantTrainingMultiplier,
+  physioInjuryMultiplier,
+  physioRecoveryBonus,
+  staffWageBill,
+  youthTrainerQualityBoost,
+} from './staff';
+import {
   injuryRiskMultiplier,
   leaderMoraleBonus,
   leaderWageMultiplier,
@@ -303,6 +310,8 @@ export interface RoundEconomyResult {
   matchIncomeByClub: Record<string, number>;
   /** Facility upkeep per club (thousands of euros). */
   upkeepByClub: Record<string, number>;
+  /** Staff wages per club (thousands of euros). */
+  staffWagesByClub: Record<string, number>;
 }
 
 /**
@@ -364,6 +373,7 @@ export function applyRoundEconomy(
   const incomeByClub: Record<string, number> = {};
   const sponsorByClub: Record<string, number> = {};
   const upkeepByClub: Record<string, number> = {};
+  const staffWagesByClub: Record<string, number> = {};
   for (const club of world.clubs) {
     const budget = club.budget ?? defaultBudgetForTier(club.tier);
     // Sponsor income = base league deal plus any signed sponsor deals for this season.
@@ -374,14 +384,17 @@ export function applyRoundEconomy(
     if (!chargeWages) {
       wagesByClub[club.id] = 0;
       upkeepByClub[club.id] = 0;
+      staffWagesByClub[club.id] = 0;
       club.budget = roundMoney(budget + totalIncome);
       continue;
     }
     const bill = clubWageBill(club);
     const upkeep = facilityUpkeep(club);
+    const staffWages = staffWageBill(club);
     wagesByClub[club.id] = bill;
     upkeepByClub[club.id] = upkeep;
-    club.budget = Math.max(0, roundMoney(budget + totalIncome - bill - upkeep));
+    staffWagesByClub[club.id] = staffWages;
+    club.budget = Math.max(0, roundMoney(budget + totalIncome - bill - upkeep - staffWages));
   }
   return {
     wagesByClub,
@@ -391,6 +404,7 @@ export function applyRoundEconomy(
     sponsorByClub,
     matchIncomeByClub,
     upkeepByClub,
+    staffWagesByClub,
   };
 }
 
@@ -645,8 +659,14 @@ export function applyWeeklyTraining(club: Club, rng: SeededRng, report?: Conditi
         const moraleFactor =
           p.morale < TUNING.morale.lowThreshold ? TUNING.morale.lowTrainingMultiplier : 1;
         const mentorFactor = mentorDevelopmentMultiplier(club, p);
+        const staffFactor = assistantTrainingMultiplier(club);
         const chance =
-          g.weeklyTrainChance * focusGrowthMultiplier(focus, p.age) * ageFactor * moraleFactor * mentorFactor;
+          g.weeklyTrainChance *
+          focusGrowthMultiplier(focus, p.age) *
+          ageFactor *
+          moraleFactor *
+          mentorFactor *
+          staffFactor;
         if (rng.chance(chance)) {
           const keys = focusKeys(focus);
           const key = rng.pick(keys);
@@ -725,8 +745,11 @@ export function applyPostMatchConditions(
       const focus = p.trainingFocus ?? squadFocus;
       // Recovery between rounds (once per round).
       if (fullRound) {
+        const physioBonus = isGuestClub ? 0 : physioRecoveryBonus(club);
         p.fitness = clamp(
-          p.fitness + (isGuestClub ? 0 : focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery),
+          p.fitness +
+            (isGuestClub ? 0 : focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery) +
+            physioBonus,
           0,
           100,
         );
@@ -772,7 +795,10 @@ export function applyPostMatchConditions(
               ? inj.riskMidFitness
               : inj.riskOkFitness;
         const injuryRoll =
-          risk * (focus === 'fitness' ? inj.fitnessFocusMultiplier : 1) * injuryRiskMultiplier(p);
+          risk *
+          (focus === 'fitness' ? inj.fitnessFocusMultiplier : 1) *
+          injuryRiskMultiplier(p) *
+          physioInjuryMultiplier(club);
         if (rng.chance(injuryRoll)) {
           p.injuryMatches = rng.int(inj.minMatches, inj.maxMatches);
           p.morale = Math.round(clamp(p.morale - 8, moraleCfg.min, moraleCfg.max));
@@ -1177,7 +1203,8 @@ export function advanceWorldToNextSeason(
         : level < e.youthIntakeQualityDownBelowLevel
           ? -1
           : 0;
-    const qualityBoost = facilityQuality + academyQualityBoost(acadLevel);
+    const qualityBoost =
+      facilityQuality + academyQualityBoost(acadLevel) + youthTrainerQualityBoost(club);
     for (let i = 0; i < intakeCount; i++) {
       const gender: Gender = rng.chance(0.5) ? 'F' : 'M';
       const role = rng.pick(intakeRoles);

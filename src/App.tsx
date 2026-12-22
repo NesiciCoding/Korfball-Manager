@@ -11,6 +11,7 @@ import { MatchDayView } from './ui/views/MatchDayView';
 import { NewCareerView } from './ui/views/NewCareerView';
 import { SettingsView } from './ui/views/SettingsView';
 import { SquadView } from './ui/views/SquadView';
+import { StaffView } from './ui/views/StaffView';
 import { TacticsView } from './ui/views/TacticsView';
 import { TransfersView } from './ui/views/TransfersView';
 
@@ -23,6 +24,7 @@ const VIEWS: Record<NavTab, () => ReactNode> = {
   transfers: () => <TransfersView />,
   finances: () => <FinanceView />,
   academy: () => <AcademyView />,
+  staff: () => <StaffView />,
   league: () => <LeagueView />,
   history: () => <HistoryView />,
   help: () => <HelpView />,
