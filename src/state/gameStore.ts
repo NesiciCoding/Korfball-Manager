@@ -27,6 +27,8 @@ import {
   applyRoundEconomy,
   applySeasonPrizeMoney,
   buildDefaultTactics,
+  swapLineup,
+  newLineupErrors,
   canRequestBoardSupport,
   clamp,
   SPONSOR_SLOT_LABELS,
@@ -365,6 +367,7 @@ interface GameStoreState {
   exitToMenu: () => void;
 
   updateManagedTactics: (nextTactics: TeamTactics) => Promise<{ ok: boolean; errors: string[] }>;
+  swapPlayers: (playerAId: string, playerBId: string) => Promise<{ ok: boolean; message: string }>;
   setTrainingFocus: (focus: TrainingFocus) => Promise<void>;
   /** Gives one player a personal training focus, or null to follow the club focus again. */
   setPlayerTrainingFocus: (
@@ -758,6 +761,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!club) return { ok: false, message: 'Managed club not found.' };
     const player = club.roster.find((p) => p.id === playerId);
     if (!player) return { ok: false, message: 'Player not found.' };
+    if ((save.loanDeals ?? []).some((l) => l.playerId === playerId && l.borrowerClubId === club.id)) {
+      return { ok: false, message: 'A loaned player cannot be sold.' };
+    }
     const sameGender = club.roster.filter((p) => p.gender === player.gender).length;
     if (sameGender <= 5) {
       return { ok: false, message: 'Keep at least 5 players of each gender.' };
@@ -1794,6 +1800,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     await putSaveGame(updatedSave);
     set({ activeSave: updatedSave, statusMessage: 'Tactics saved.' });
     return { ok: true, errors: [] };
+  },
+
+  swapPlayers: async (playerAId, playerBId) => {
+    const save = get().activeSave;
+    const club = save?.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!save || !club) return { ok: false, message: 'No active save.' };
+    const a = club.roster.find((p) => p.id === playerAId);
+    const b = club.roster.find((p) => p.id === playerBId);
+    if (!a || !b) return { ok: false, message: 'Player not found.' };
+    const next = swapLineup(club.defaultTactics, a, b);
+    if (!next) return { ok: false, message: 'Swap two players of the same gender, at least one of them in a vak.' };
+    const errors = newLineupErrors(club.roster, club.defaultTactics, next);
+    if (errors.length) return { ok: false, message: errors.join(' ') };
+    const message = `Swapped ${a.firstName} ${a.lastName} and ${b.firstName} ${b.lastName}.`;
+    await commitClub(set, save, { ...club, defaultTactics: next }, message);
+    return { ok: true, message };
   },
 
   getNextFixtureForManagedClub: () => {

@@ -135,6 +135,10 @@ export const TUNING = {
     eventCooldownRounds: 3,
   },
   reserves: { prospectAge: 23, femaleProspectAge: 25, growthChance: 0.04, minPlayers: 4 },
+  squad: {
+    /** Fitness below this counts as tired. */
+    tiredBelow: 70,
+  },
   calendar: {
     maxFriendlies: 3,
     friendlyIncome: 2,
