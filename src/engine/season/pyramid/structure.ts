@@ -12,7 +12,7 @@ export type ClassId =
   | 'r-kl' | 'r-kl2' | 'r-hk' | 'r-ok' | 'r-1e' | 'r-2e' | 'r-3e'
   | 'u19-hk' | 'u19-ok' | 'u19-1e'
   | 'u17-hk' | 'u17-1e'
-  | 'u15-hk';
+  | 'u15-hk' | 'u15-1e';
 
 export interface ClassDef {
   id: ClassId;
@@ -53,6 +53,7 @@ export const PYRAMID: readonly ClassDef[] = [
   def('u17-hk', 'U17 Hoofdklasse', 'u17', 4),
   def('u17-1e', 'U17 1e klasse', 'u17', 8),
   def('u15-hk', 'U15 Hoofdklasse', 'u15', 4),
+  def('u15-1e', 'U15 1e klasse', 'u15', 8),
 ];
 
 export function classDef(id: ClassId): ClassDef {

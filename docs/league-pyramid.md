@@ -19,7 +19,7 @@ Engine code: `src/engine/season/pyramid/`. Tests: `src/tests/pyramid.test.ts`.
 | Reserve | the same names: 10, 10, 16, 32, 64, 128, 160 |
 | U19 | Hoofdklasse (16), Overgangsklasse (32), 1e (64) |
 | U17 | Hoofdklasse (32), 1e (64) |
-| U15 | Hoofdklasse (32) |
+| U15 | Hoofdklasse (32), 1e (64) |
 
 Korfbal League classes are one poule of 10 (18 rounds). All others are poules of 8 (14 rounds).
 
@@ -30,7 +30,6 @@ Korfbal League classes are one poule of 10 (18 rounds). All others are poules of
 - **Too many teams.** The regulation says who drops extra only for the reserve Korfbal League 2 and reserve Hoofdklasse. Lower reserve classes use the Hoofdklasse form (worst number 6 first).
 - **Wildcards** go to the strongest team without a place. The KNKV judges each request.
 - **Deciding matches** for fully level teams are replaced by a fixed order on team id.
-- **U15 1e klasse** exists in the regulation but is not included, so U15 Hoofdklasse places are refilled from a pool.
 - **Background results** come from a team strength rating. `simulatePyramidSeason` takes a `play` function, so the match engine can supply the managed team's results.
 
 Not modelled: age limits for youth teams, player eligibility between teams (article 21), withdrawals.

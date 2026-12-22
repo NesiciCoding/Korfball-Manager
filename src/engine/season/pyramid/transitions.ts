@@ -251,6 +251,8 @@ function youthLadders(
   place(next, 'u17-1e', atPositions(t, 'u17-1e', 1, 2, 3, 4), done);
 
   place(next, 'u15-hk', atPositions(t, 'u15-hk', 1, 2, 3, 4), done);
+  promote(next, t, 'u15-1e', 'u15-hk', rules, done, 1, firstOnly);
+  place(next, 'u15-1e', atPositions(t, 'u15-1e', 1, 2, 3, 4), done);
 }
 
 /**
@@ -260,7 +262,7 @@ function youthLadders(
 export function awardWildcards(next: ClassMembers, teams: ReadonlyMap<string, PyramidTeam>): void {
   const rules = ladderRules(teams);
   const placed = new Set(Object.values(next).flat());
-  const wildcardClasses: ClassId[] = ['r-2e', 'r-3e', 'u19-hk', 'u19-ok', 'u19-1e', 'u17-hk', 'u17-1e', 'u15-hk'];
+  const wildcardClasses: ClassId[] = ['r-2e', 'r-3e', 'u19-hk', 'u19-ok', 'u19-1e', 'u17-hk', 'u17-1e', 'u15-hk', 'u15-1e'];
   for (const classId of wildcardClasses) {
     const ladder: Ladder = classDef(classId).ladder;
     const youthTop = classId.endsWith('-hk') && ladder !== 'reserve';

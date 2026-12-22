@@ -2,6 +2,7 @@
 import { SeededRng } from '../../rng';
 import { rankPoule, type PouleMatch, type PouleRow } from './ranking';
 import { classSize, PYRAMID, type ClassId } from './structure';
+import { ALL_TIES, KL_PROMOTION_TIE, resolveTies, TITLE_TIES } from './playoffs';
 import {
   emptyMembers,
   nextSeasonMembers,
@@ -78,7 +79,7 @@ function drawAll(members: ClassMembers, teams: ReadonlyMap<string, PyramidTeam>,
 }
 
 /** Number of teams per category needed to fill every class, plus a wildcard pool. */
-const POOL: Record<'u19' | 'u17' | 'u15', number> = { u19: 150, u17: 130, u15: 80 };
+const POOL: Record<'u19' | 'u17' | 'u15', number> = { u19: 150, u17: 130, u15: 130 };
 
 /**
  * Creates the first season. `clubs` must be ordered from strongest to weakest and
@@ -140,11 +141,30 @@ export function createPyramid(
   return { season: 1, teams, poules: drawAll(members, teams, rng) };
 }
 
+/** Fixtures of one poule: everyone plays everyone home and away. */
+function playPoule(state: PyramidState, ids: readonly string[], play: PlayMatch): PouleRow[] {
+  const matches: PouleMatch[] = generateDoubleRoundRobin(ids, state.season).fixtures.map((f) => ({
+    homeId: f.homeClubId,
+    awayId: f.awayClubId,
+    ...play(state.teams.get(f.homeClubId)!, state.teams.get(f.awayClubId)!, true),
+  }));
+  return rankPoule(ids, matches);
+}
+
+/** Results that were already decided on the court. */
+export interface FixedResults {
+  /** Final ranked tables per class and poule. */
+  tables?: Partial<Record<ClassId, Array<PouleRow[] | undefined>>>;
+  /** Winners per tie id. */
+  tieWinners?: Record<string, string>;
+}
+
 /** Plays a whole season and returns the tables, champions and next season. */
 export function simulatePyramidSeason(
   state: PyramidState,
   seed: number,
   play: PlayMatch = quickResult(new SeededRng(seed)),
+  fixed: FixedResults = {},
 ): PyramidSeasonResult {
   const rng = new SeededRng((seed ^ 0x5eed) >>> 0);
   const teams = state.teams;
@@ -152,57 +172,25 @@ export function simulatePyramidSeason(
 
   const tables = {} as ClassTables;
   for (const c of PYRAMID) {
-    tables[c.id] = state.poules[c.id].map((ids): PouleRow[] => {
-      const matches: PouleMatch[] = generateDoubleRoundRobin(ids, state.season).fixtures.map((f) => ({
-        homeId: f.homeClubId,
-        awayId: f.awayClubId,
-        ...play(team(f.homeClubId), team(f.awayClubId), true),
-      }));
-      return rankPoule(ids, matches);
-    });
+    tables[c.id] = state.poules[c.id].map(
+      (ids, poule) => fixed.tables?.[c.id]?.[poule] ?? playPoule(state, ids, play),
+    );
   }
 
   const single = (home: string, away: string): string => {
     const r = play(team(home), team(away), false);
     return r.homeGoals > r.awayGoals ? home : away;
   };
-  /** Best of three: home, away, home for the higher ranked team. */
-  const series = (high: string, low: string): string => {
-    let wins = 0;
-    for (let game = 0; game < 3; game++) {
-      const winner = game === 1 ? single(low, high) : single(high, low);
-      if (winner === high) wins += 1;
-      if (wins === 2 || game + 1 - wins === 2) break;
-    }
-    return wins === 2 ? high : low;
-  };
   const at = (classId: ClassId, poule: number, position: number) => tables[classId][poule]![position - 1]!.teamId;
+  const winners = resolveTies(ALL_TIES, at, single);
+  // Ties the manager played on the court overrule the simulated ones.
+  for (const [id, winner] of Object.entries(fixed.tieWinners ?? {})) winners.set(id, winner);
 
   const champions: Partial<Record<ClassId, string>> = {};
-  champions.kl = single(
-    series(at('kl', 0, 1), at('kl', 0, 4)),
-    series(at('kl', 0, 2), at('kl', 0, 3)),
-  );
-  champions['r-kl'] = single(
-    single(at('r-kl', 0, 1), at('r-kl', 0, 4)),
-    single(at('r-kl', 0, 2), at('r-kl', 0, 3)),
-  );
-  champions['u19-hk'] = single(
-    series(at('u19-hk', 0, 1), at('u19-hk', 1, 2)),
-    series(at('u19-hk', 1, 1), at('u19-hk', 0, 2)),
-  );
-  for (const classId of ['u17-hk', 'u15-hk'] as ClassId[]) {
-    const quarter = (winnerPoule: number, runnerUpPoule: number) =>
-      single(at(classId, winnerPoule, 1), at(classId, runnerUpPoule, 2));
-    const [a, b, c, d] = [quarter(0, 1), quarter(1, 0), quarter(2, 3), quarter(3, 2)];
-    champions[classId] = single(single(a, c), single(b, d));
+  for (const [classId, tieId] of Object.entries(TITLE_TIES) as Array<[ClassId, string]>) {
+    champions[classId] = winners.get(tieId)!;
   }
-
-  // Korfbal League 9 v Korfbal League 2 number 4, and Korfbal League 2 number 2 v 3.
-  const klPromotionWinner = single(
-    series(at('kl', 0, 9), at('kl2', 0, 4)),
-    series(at('kl2', 0, 2), at('kl2', 0, 3)),
-  );
+  const klPromotionWinner = winners.get(KL_PROMOTION_TIE)!;
 
   const nextTeams = new Map([...teams].map(([id, x]) => [id, { ...x }]));
   const members = nextSeasonMembers({ tables, klPromotionWinner }, nextTeams);
