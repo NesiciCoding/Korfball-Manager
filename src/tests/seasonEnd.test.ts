@@ -315,6 +315,11 @@ describe('Season-end store flows', () => {
     const state = useGameStore.getState();
     const save = state.activeSave!;
     expect(save.world.seasonNumber).toBe(2);
+    // The new season market is left for the manager: no listing is already in a squad.
+    const rosterIds = new Set(save.world.clubs.flatMap((c) => c.roster.map((p) => p.id)));
+    expect(save.transferMarket!.length).toBeGreaterThan(0);
+    expect(save.transferMarket!.length).toBeLessThanOrEqual(12);
+    expect(save.transferMarket!.every((l) => !rosterIds.has(l.player.id))).toBe(true);
     const intake = save.world.clubs
       .find((c) => c.id === save.managedClubId)!
       .roster.filter((p) => p.id.includes(`-intake-s2-`));

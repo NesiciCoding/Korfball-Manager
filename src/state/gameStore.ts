@@ -41,7 +41,6 @@ import {
   playerValue,
   progressCup,
   roundMoney,
-  runAiFreeAgentSignings,
   SeededRng,
   simulateMatch,
   startingBudgetForTier,
@@ -647,15 +646,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     const rng = new SeededRng((save.world.seed ^ (save.world.seasonNumber * 7919)) >>> 0);
-    const nextWorld = advanceWorldToNextSeason(save.world, rng, { excludeClubId: save.managedClubId });
+    // The rollover includes AI clubs signing free agents; the market that is
+    // left over is for the manager.
+    const { world: nextWorld, transferMarket: market } = advanceWorldToNextSeason(save.world, rng, {
+      excludeClubId: save.managedClubId,
+    });
     const nextManagedClub = nextWorld.clubs.find((c) => c.id === save.managedClubId);
-    // AI clubs sign some free agents from the new market before the manager can.
-    const marketRng = new SeededRng((nextWorld.seed ^ (nextWorld.seasonNumber * 104729)) >>> 0);
-    const market = runAiFreeAgentSignings(
-      nextWorld,
-      generateTransferMarket(nextWorld, marketRng),
-      marketRng,
-    );
     const updatedSave: SaveGameData = {
       ...save,
       world: nextWorld,
