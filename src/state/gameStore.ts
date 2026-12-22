@@ -37,6 +37,10 @@ import {
   evaluateBoardPromises,
   evaluateSponsorDeals,
   PREPARATION_OPTIONS,
+  applyMediaAnswer,
+  closeSeasonLegacy,
+  openMediaQuestion,
+  practiseTactics,
   fanGrowthTarget,
   generateSponsorOffers,
   hasActiveBoardPromise,
@@ -129,6 +133,7 @@ import type {
   TeamTactics,
   TrainingFocus,
   MatchPreparation,
+  CoachingStyleId,
 } from '../engine';
 import {
   DEFAULT_SETTINGS,
@@ -363,6 +368,7 @@ interface GameStoreState {
     seed?: number;
     theme?: ThemeId;
     difficulty?: DifficultyId;
+    coachingStyle?: CoachingStyleId;
   }) => Promise<void>;
   loadSave: (saveId: string) => Promise<void>;
   deleteSave: (saveId: string) => Promise<void>;
@@ -374,6 +380,7 @@ interface GameStoreState {
   swapPlayers: (playerAId: string, playerBId: string) => Promise<{ ok: boolean; message: string }>;
   setTrainingFocus: (focus: TrainingFocus) => Promise<void>;
   setPreparation: (preparation: MatchPreparation) => Promise<void>;
+  answerMedia: (index: number) => Promise<void>;
   /** Gives one player a personal training focus, or null to follow the club focus again. */
   setPlayerTrainingFocus: (
     playerId: string,
@@ -454,6 +461,14 @@ interface GameStoreState {
   getStandings: (division?: number) => StandingRow[];
 }
 
+/** Puts the manager's coaching style on the club they now manage, and removes it elsewhere. */
+function coachClub(world: LeagueWorld, clubId: string, style: CoachingStyleId = 'balanced'): LeagueWorld {
+  return {
+    ...world,
+    clubs: world.clubs.map((c) => ({ ...c, coachingStyle: c.id === clubId ? style : undefined })),
+  };
+}
+
 export const useGameStore = create<GameStoreState>((set, get) => ({
   hydrated: false,
   activeTab: 'dashboard',
@@ -500,7 +515,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     await get().updateSettings({ theme });
   },
 
-  startNewCareer: async ({ managerName, clubId, saveName, seed, theme, difficulty: chosenDifficulty }) => {
+  startNewCareer: async ({ managerName, clubId, saveName, seed, theme, difficulty: chosenDifficulty, coachingStyle }) => {
     if (theme) {
       await get().updateSettings({ theme });
     }
@@ -540,6 +555,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       seasonStartAttributes: snapshotAttributes(chosenClub),
       onboarding: { squadViewed: false, tacticsSaved: false, firstMatchPlayed: false },
       managerCareer: createManagerCareer(chosenClub.tier),
+      coachingStyle: coachingStyle ?? 'balanced',
       jobOffers: [],
       boardRequests: [],
       boardPromises: [],
@@ -552,6 +568,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       loanDeals: [],
       lastAiTransferKey: undefined,
     };
+    const styled = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (styled) {
+      styled.coachingStyle = coachingStyle ?? 'balanced';
+      practiseTactics(styled, styled.defaultTactics, TUNING.coaching.startFamiliarity - TUNING.familiarity.neutral);
+    }
     await putSaveGame(save);
     const saveSlots = await listSaveSlots();
     set({
@@ -617,6 +638,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   exitToMenu: () => set({ activeSave: null, liveFixtureId: null, activeTab: 'dashboard' }),
+
+  answerMedia: async (index) => {
+    const save = get().activeSave;
+    const club = save?.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!save || !club) return;
+    const open = openMediaQuestion(save.world.seasonNumber, save.currentRound, save.answeredMedia ?? []);
+    const answer = open?.answers[index];
+    if (!open || !answer) return;
+    const confidence = save.boardConfidence ?? TUNING.economy.confidenceStart;
+    await commitClub(
+      set,
+      {
+        ...save,
+        answeredMedia: [...(save.answeredMedia ?? []), open.key],
+        boardConfidence: Math.min(100, Math.max(1, confidence + answer.confidence)),
+      },
+      applyMediaAnswer(club, answer),
+      `You told the press: “${answer.label}”.`,
+    );
+  },
 
   setPreparation: async (preparation) => {
     const save = get().activeSave;
@@ -1595,6 +1636,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!club) return;
     const updatedSave: SaveGameData = {
       ...save,
+      world: coachClub(save.world, clubId, save.coachingStyle),
       managedClubId: clubId,
       sacked: false,
       boardConfidence: TUNING.economy.confidenceAfterNewJob,
@@ -1628,6 +1670,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!club) return { ok: false, message: 'Club not found.' };
     const updatedSave: SaveGameData = {
       ...save,
+      world: coachClub(save.world, clubId, save.coachingStyle),
       managedClubId: clubId,
       sacked: false,
       boardConfidence: TUNING.economy.confidenceAfterNewJob,
@@ -1730,11 +1773,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       ),
     };
     const nextManagedClub = nextWorld.clubs.find((c) => c.id === save.managedClubId);
+    const oldClub = save.world.clubs.find((c) => c.id === save.managedClubId);
+    const legacy =
+      oldClub && nextManagedClub
+        ? closeSeasonLegacy(save.playerCareers ?? {}, save.seasonPlayerStats, oldClub, nextManagedClub, save.world.seasonNumber)
+        : null;
     const updatedSave: SaveGameData = {
       ...save,
       world: nextWorld,
       currentRound: 1,
       seasonPlayerStats: {},
+      playerCareers: legacy?.careers ?? save.playerCareers,
+      clubLegends: [...(save.clubLegends ?? []), ...(legacy?.legends ?? [])],
       matchSummaries: {},
       seasonHistory: save.seasonHistory ?? [],
       transferMarket: market,

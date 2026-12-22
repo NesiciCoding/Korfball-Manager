@@ -220,6 +220,8 @@ export interface FanState {
 
 export type MatchPreparation = 'normal' | 'scouting' | 'set_pieces' | 'rest';
 
+export type CoachingStyleId = 'balanced' | 'youth' | 'attack' | 'defense';
+
 export interface Club {
   id: string;
   name: string;
@@ -248,6 +250,8 @@ export interface Club {
   familiarity?: Record<string, number>;
   /** Weekly match preparation; stays until changed. */
   preparation?: MatchPreparation;
+  /** Coaching style of the manager, set on the club they manage. */
+  coachingStyle?: CoachingStyleId;
   /** Members and fan mood. */
   fans?: FanState;
   /** Home country of an international guest club (domestic clubs leave this unset). */

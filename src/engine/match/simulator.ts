@@ -1,4 +1,5 @@
 import { venueEffects } from '../season/venue';
+import { coachingShotEdge } from '../season/profile';
 import { setPieceEdge } from '../preparation';
 import { familiarityEdge } from '../familiarity';
 import { BALANCE, COURT, KORF_POSITIONS, RULES } from '../constants';
@@ -370,7 +371,8 @@ export class KorfballMatchSimulator {
 
   private getHomeEdge(team: TeamSide): number {
     const base = team === 'home' ? this.options.homeAdvantage : 1.0;
-    return base * familiarityEdge(this.getClub(team), this.tactics[team]);
+    const coaching = coachingShotEdge(this.getClub(team), this.getClub(team === 'home' ? 'away' : 'home'));
+    return base * familiarityEdge(this.getClub(team), this.tactics[team]) * coaching;
   }
 
   private getClub(team: TeamSide): Club {
