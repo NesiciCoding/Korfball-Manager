@@ -15,12 +15,7 @@ import type {
   PlayerAttributes,
   PlayerRole,
 } from '../types';
-import {
-  CLUB_TEMPLATES,
-  FEMALE_FIRST_NAMES,
-  LAST_NAMES,
-  MALE_FIRST_NAMES,
-} from './names';
+import { CLUB_TEMPLATES, pickNameCulture, type NameCultureId } from './names';
 
 const ROLES: readonly PlayerRole[] = ['shooter', 'rebounder', 'playmaker', 'allrounder'];
 
@@ -86,10 +81,12 @@ export function generatePlayer(
   clubTier: number,
   isStarterSlot: boolean,
   ageRange?: [number, number],
+  homeCulture?: NameCultureId,
 ): Player {
-  const firstPool = gender === 'M' ? MALE_FIRST_NAMES : FEMALE_FIRST_NAMES;
+  const culture = pickNameCulture(homeCulture, `${id}:${gender}`);
+  const firstPool = gender === 'M' ? culture.maleFirstNames : culture.femaleFirstNames;
   const firstName = rng.pick(firstPool);
-  const lastName = rng.pick(LAST_NAMES);
+  const lastName = rng.pick(culture.lastNames);
 
   // Tier 1 ≈ avg 53, Tier 5 ≈ avg 71 (starters slightly stronger than bench depth).
   const baseMean = 49 + clubTier * 4.5 + (isStarterSlot ? 3.5 : -4.5);
@@ -128,7 +125,12 @@ export function generatePlayer(
  * Creates a balanced roster (7–8 players per gender) for a club of a given tier.
  * The first 4 players of each gender cover all 4 core roles cleanly.
  */
-export function createClubRoster(rng: SeededRng, clubId: string, tier: number): Player[] {
+export function createClubRoster(
+  rng: SeededRng,
+  clubId: string,
+  tier: number,
+  culture?: NameCultureId,
+): Player[] {
   const roster: Player[] = [];
   const perGender = rng.int(
     LEAGUE_DEFAULTS.SQUAD_MIN_PER_GENDER,
@@ -139,7 +141,7 @@ export function createClubRoster(rng: SeededRng, clubId: string, tier: number): 
       const role: PlayerRole = i < 4 ? ROLES[i]! : rng.pick(ROLES);
       const isStarter = i < 4;
       roster.push(
-        generatePlayer(rng, `${clubId}-${gender.toLowerCase()}${i + 1}`, gender, role, tier, isStarter),
+        generatePlayer(rng, `${clubId}-${gender.toLowerCase()}${i + 1}`, gender, role, tier, isStarter, undefined, culture),
       );
     }
   }
@@ -222,7 +224,7 @@ export function generateLeagueWorld(
   selectedTemplates.forEach((tpl, clubIdx) => {
     const clubId = `club-${clubIdx + 1}`;
     const division = Math.floor(clubIdx / perDivision) + 1;
-    const roster = createClubRoster(rng, clubId, tpl.tier);
+    const roster = createClubRoster(rng, clubId, tpl.tier, tpl.culture);
     // Spread initial contract lengths so not every player expires in the same season.
     const contractSpan = TUNING.contracts.initialMaxYears - TUNING.contracts.initialMinYears + 1;
     roster.forEach((player, idx) => {
@@ -239,6 +241,7 @@ export function generateLeagueWorld(
       budget: TUNING.economy.budgetBase + tpl.tier * TUNING.economy.budgetPerTier,
       trainingFocus: 'balanced',
       facilityLevel: 1,
+      culture: tpl.culture,
     };
     clubs.push(club);
   });

@@ -1,3 +1,5 @@
+import type { NameCultureId } from './generator/names/types';
+
 export type Gender = 'F' | 'M';
 
 export type DifficultyId = 'easy' | 'normal' | 'hard';
@@ -112,6 +114,8 @@ export interface Club {
   country?: string;
   /** Consecutive losses in the current run (reset by a win or draw). */
   lossStreak?: number;
+  /** Home name culture for players generated for this club. */
+  culture?: NameCultureId;
 }
 
 export interface VakLineup {

@@ -755,6 +755,8 @@ export function generateTransferMarket(
     const role = rng.pick(roles);
     const qualityTier = rng.int(1, 5);
     const ageRange: [number, number] = i % 3 === 0 ? [19, 22] : [23, 31];
+    // Free agents take the home culture of a league club, spread across the league.
+    const homeCulture = world.clubs.length > 0 ? world.clubs[i % world.clubs.length]?.culture : undefined;
     const player = generatePlayer(
       rng,
       `fa-s${world.seasonNumber}-${i + 1}`,
@@ -763,6 +765,7 @@ export function generateTransferMarket(
       qualityTier,
       false,
       ageRange,
+      homeCulture,
     );
     player.fitness = 100;
     player.injuryMatches = 0;
@@ -1012,6 +1015,7 @@ export function advanceWorldToNextSeason(
           Math.max(1, club.tier - 1),
           false,
           [18, 19],
+          club.culture,
         );
         youth.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
         roster.push(youth);
@@ -1099,6 +1103,7 @@ export function advanceWorldToNextSeason(
         clamp(club.tier + qualityBoost, 1, 5),
         false,
         [16, 18],
+        club.culture,
       );
       youth.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
       const sameGender = rebuilt.roster.filter((p) => p.gender === gender);
