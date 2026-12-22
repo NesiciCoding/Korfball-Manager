@@ -1,4 +1,5 @@
 import { venueEffects } from '../season/venue';
+import { setPieceEdge } from '../preparation';
 import { familiarityEdge } from '../familiarity';
 import { BALANCE, COURT, KORF_POSITIONS, RULES } from '../constants';
 import { clamp, SeededRng } from '../rng';
@@ -1424,7 +1425,13 @@ export class KorfballMatchSimulator {
     this.penaltyFouledPlayerId = null;
     const isClutch = Math.abs(this.homeGoals - this.awayGoals) <= 2 && this.second >= 2400;
 
-    const outcome = resolvePenalty(this.rng, taker, takerState.stamina, this.getHomeEdge(attTeam), isClutch);
+    const outcome = resolvePenalty(
+      this.rng,
+      taker,
+      takerState.stamina,
+      this.getHomeEdge(attTeam) * setPieceEdge(this.getClub(attTeam)),
+      isClutch,
+    );
     this.teamStats[attTeam].shotsAttempted++;
     this.playerStats[taker.id]!.shotsAttempted++;
     this.playerStats[taker.id]!.penaltiesAttempted++;
@@ -1485,7 +1492,7 @@ export class KorfballMatchSimulator {
       attackers,
       defendersByAttackerId,
       defStyle,
-      this.getHomeEdge(attTeam),
+      this.getHomeEdge(attTeam) * setPieceEdge(this.getClub(attTeam)),
     );
 
     const taker = this.playersById.get(outcome.takerId)!.player;

@@ -36,6 +36,7 @@ import {
   cupReachedRound,
   evaluateBoardPromises,
   evaluateSponsorDeals,
+  PREPARATION_OPTIONS,
   fanGrowthTarget,
   generateSponsorOffers,
   hasActiveBoardPromise,
@@ -127,6 +128,7 @@ import type {
   StandingRow,
   TeamTactics,
   TrainingFocus,
+  MatchPreparation,
 } from '../engine';
 import {
   DEFAULT_SETTINGS,
@@ -371,6 +373,7 @@ interface GameStoreState {
   updateManagedTactics: (nextTactics: TeamTactics) => Promise<{ ok: boolean; errors: string[] }>;
   swapPlayers: (playerAId: string, playerBId: string) => Promise<{ ok: boolean; message: string }>;
   setTrainingFocus: (focus: TrainingFocus) => Promise<void>;
+  setPreparation: (preparation: MatchPreparation) => Promise<void>;
   /** Gives one player a personal training focus, or null to follow the club focus again. */
   setPlayerTrainingFocus: (
     playerId: string,
@@ -614,6 +617,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   exitToMenu: () => set({ activeSave: null, liveFixtureId: null, activeTab: 'dashboard' }),
+
+  setPreparation: async (preparation) => {
+    const save = get().activeSave;
+    const club = save?.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!save || !club) return;
+    const label = PREPARATION_OPTIONS.find((o) => o.id === preparation)?.label ?? preparation;
+    await commitClub(set, save, { ...club, preparation }, `Match preparation: ${label}.`);
+  },
 
   setTrainingFocus: async (focus) => {
     const save = get().activeSave;

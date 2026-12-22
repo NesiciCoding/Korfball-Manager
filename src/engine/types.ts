@@ -218,6 +218,8 @@ export interface FanState {
   lastEvent?: { season: number; round: number };
 }
 
+export type MatchPreparation = 'normal' | 'scouting' | 'set_pieces' | 'rest';
+
 export interface Club {
   id: string;
   name: string;
@@ -244,6 +246,8 @@ export interface Club {
   venue?: VenueState;
   /** Practised attack and defense styles, 0-100 per style. */
   familiarity?: Record<string, number>;
+  /** Weekly match preparation; stays until changed. */
+  preparation?: MatchPreparation;
   /** Members and fan mood. */
   fans?: FanState;
   /** Home country of an international guest club (domestic clubs leave this unset). */

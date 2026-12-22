@@ -33,5 +33,6 @@ export * from './season/reserves';
 export * from './season/calendar';
 export * from './squad';
 export * from './familiarity';
+export * from './preparation';
 export * from './generator/names';
 export * from './generator/worldGen';

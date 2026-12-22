@@ -151,6 +151,13 @@ export const TUNING = {
     /** Largest match multiplier above or below 1. */
     maxEdge: 0.02,
   },
+  preparation: {
+    scoutingCost: 1,
+    setPieceEdge: 0.06,
+    setPieceRecoveryCost: 4,
+    restRecovery: 6,
+    restInjuryMultiplier: 0.75,
+  },
   calendar: {
     maxFriendlies: 3,
     friendlyIncome: 2,

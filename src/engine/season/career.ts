@@ -1,4 +1,5 @@
 import { applyFanResult, merchandiseIncome, seasonTicketIncome } from './fans';
+import { preparationInjuryMultiplier, preparationOf, preparationRecovery, scoutingCost } from '../preparation';
 import { practiseTactics } from '../familiarity';
 import { playReserveRound, type ReserveReport } from './reserves';
 import {
@@ -444,14 +445,15 @@ export function applyRoundEconomy(
       club.budget = roundMoney(budget + totalIncome);
       continue;
     }
-    const bill = clubWageBill(club);
+    const bill = roundMoney(clubWageBill(club));
+    const scouting = scoutingCost(club);
     const upkeep = roundMoney(facilityUpkeep(club) + venueEffects(club).upkeep + payVenueLoan(club));
     wearVenue(club, attendanceByClub[club.id] !== undefined, weather);
     const staffWages = staffWageBill(club);
     wagesByClub[club.id] = bill;
     upkeepByClub[club.id] = upkeep;
-    staffWagesByClub[club.id] = staffWages;
-    club.budget = Math.max(0, roundMoney(budget + totalIncome - bill - upkeep - staffWages));
+    staffWagesByClub[club.id] = roundMoney(staffWages + scouting);
+    club.budget = Math.max(0, roundMoney(budget + totalIncome - bill - upkeep - staffWages - scouting));
   }
   return {
     wagesByClub,
@@ -839,7 +841,8 @@ export function applyPostMatchConditions(
           p.fitness +
             (isGuestClub ? 0 : focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery) +
             physioBonus +
-            venue.recovery,
+            venue.recovery +
+            preparationRecovery(club),
           0,
           100,
         );
@@ -896,7 +899,8 @@ export function applyPostMatchConditions(
           injuryRiskMultiplier(p) *
           physioInjuryMultiplier(club) *
           venue.injuryMultiplier *
-          sky.injuryMultiplier;
+          sky.injuryMultiplier *
+          preparationInjuryMultiplier(club);
         if (rng.chance(injuryRoll)) {
           p.injuryMatches = rng.int(inj.minMatches, inj.maxMatches);
           p.morale = Math.round(clamp(p.morale - 8, moraleCfg.min, moraleCfg.max));
@@ -926,7 +930,9 @@ export function applyPostMatchConditions(
           p.morale = Math.round(clamp(p.morale + moraleBoost, moraleCfg.min, moraleCfg.max));
         }
       }
-      applyWeeklyTraining(club, rng, report, venue.trainingMultiplier * sky.trainingMultiplier);
+      if (preparationOf(club) !== 'rest') {
+        applyWeeklyTraining(club, rng, report, venue.trainingMultiplier * sky.trainingMultiplier);
+      }
       if (!isGuestClub) {
         const reserve = playReserveRound(club, new Set(played.keys()), rng);
         if (report && reserve) (report.reserves ??= {})[club.id] = reserve;
