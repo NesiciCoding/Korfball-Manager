@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { venueOf } from '../engine';
 import {
   SeededRng,
   TUNING,
@@ -194,6 +195,12 @@ describe('Youth academy, scouting and youth matches', () => {
     // Guarantee enough U23 players.
     club.roster = club.roster.map((p, idx) => ({ ...p, age: idx < 6 ? 20 : 27, injuryMatches: 0 }));
     useGameStore.setState({ activeSave: makeSave(world, club), statusMessage: null });
+
+    // On the municipal field the academy cannot grow yet.
+    const blocked = await useGameStore.getState().upgradeAcademy();
+    expect(blocked.ok).toBe(false);
+    club.venue = { ...venueOf(club), fieldTenure: 'shared' };
+    useGameStore.setState({ activeSave: makeSave(world, club) });
 
     const upgrade = await useGameStore.getState().upgradeAcademy();
     expect(upgrade.ok).toBe(true);

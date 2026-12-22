@@ -189,14 +189,15 @@ export type VenueTenure = 'rental' | 'lease' | 'owned';
 export type MaintenanceLevel = 'low' | 'normal' | 'high';
 export type Weather = 'dry' | 'rain' | 'cold';
 export type VenuePartId =
-  | 'stands' | 'roof' | 'lights' | 'scoreboard' | 'floor' | 'recovery' | 'gym' | 'hospitality'
-  | 'surface' | 'drainage' | 'floodlights' | 'korfs' | 'fieldStand'
+  | 'stands' | 'roof' | 'lights' | 'scoreboard' | 'floor' | 'recovery' | 'gym' | 'hospitality' | 'changingRooms' | 'access'
+  | 'surface' | 'drainage' | 'floodlights' | 'korfs' | 'fieldStand' | 'fieldChanging' | 'storage'
   | 'trainingHall' | 'extraFields' | 'physioCentre' | 'skyboxes' | 'mediaLab' | 'solar';
 
 /** Hall and field of a club. The hall level itself is Club.facilityLevel. */
 export interface VenueState {
   hallTenure: VenueTenure;
-  fieldTenure: 'rental' | 'owned';
+  /** 'shared' is a ground used together with a neighbouring club. */
+  fieldTenure: 'rental' | 'shared' | 'owned';
   /** 0-100. */
   hallCondition: number;
   fieldCondition: number;
@@ -521,6 +522,8 @@ export interface MatchOptions {
   autoSubsAway?: boolean;
   /** Play testing: opponents do not learn to read a repeated play. */
   testingPlays?: boolean;
+  /** Set for a match on the outdoor field; hall matches leave it out. */
+  weather?: Weather;
 }
 
 export interface MatchResult {

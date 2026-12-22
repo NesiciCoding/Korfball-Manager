@@ -1,4 +1,5 @@
-import { venueEffects } from '../season/venue';
+import { atmosphere, courtShooting, outdoorEffects, venueEffects } from '../season/venue';
+import { homeCrowd } from '../season/career';
 import { TUNING } from '../tuning';
 import { playSharpness, playSlots, spotPosition, vakPlays } from './playbook';
 import { coachingShotEdge } from '../season/profile';
@@ -198,6 +199,8 @@ export class KorfballMatchSimulator {
   private readonly calledPlay: Record<TeamSide, string | null> = { home: null, away: null };
   private readonly playStats: Record<TeamSide, Record<string, PlayMatchStats>> = { home: {}, away: {} };
   private readonly testingPlays: boolean;
+  /** Court or weather effects, the same for both teams. */
+  private readonly conditions: { shooting: number; interception: number; stamina: number };
   /** Second when the AI team last called a timeout or changed tactics. */
   private lastAiAdaptSecond = -1000;
 
@@ -211,13 +214,18 @@ export class KorfballMatchSimulator {
     this.homeClub = homeClub;
     this.awayClub = awayClub;
     this.testingPlays = options.testingPlays ?? false;
+    const outdoor = options.weather ? outdoorEffects(homeClub, options.weather) : null;
+    this.conditions = outdoor ?? { shooting: courtShooting(homeClub), interception: 1, stamina: 1 };
+    const fill = homeCrowd(homeClub) / venueEffects(homeClub).capacity;
+    const hallBoost = outdoor ? 0 : venueEffects(homeClub).homeAdvantage + atmosphere(fill);
     this.options = {
       testingPlays: this.testingPlays,
+      weather: options.weather ?? 'dry',
       seed: options.seed,
       allowDraw: options.allowDraw ?? true,
       recordFrames: options.recordFrames ?? false,
       logPasses: options.logPasses ?? false,
-      homeAdvantage: options.homeAdvantage ?? BALANCE.HOME_ADVANTAGE_DEFAULT + venueEffects(homeClub).homeAdvantage,
+      homeAdvantage: options.homeAdvantage ?? BALANCE.HOME_ADVANTAGE_DEFAULT + hallBoost,
       autoSubsHome: options.autoSubsHome ?? true,
       autoSubsAway: options.autoSubsAway ?? true,
     };
@@ -905,7 +913,7 @@ export class KorfballMatchSimulator {
       const sliderPress = this.tactics[s.team].sliders.pressIntensity / 100;
       const enduranceFactor = 1.25 - (entry.attributes.stamina / 100) * 0.55;
       const baseDrain = inActiveZone ? 0.0185 : 0.004;
-      s.stamina = clamp(s.stamina - baseDrain * styleMod * (0.9 + sliderPress * 0.22) * enduranceFactor, 12, 100);
+      s.stamina = clamp(s.stamina - baseDrain * styleMod * (0.9 + sliderPress * 0.22) * enduranceFactor * this.conditions.stamina, 12, 100);
     }
   }
 
@@ -1301,7 +1309,8 @@ export class KorfballMatchSimulator {
     const interceptChance = clamp(
       (0.0135 + Math.max(0, stealSkill - passSkill) * 0.0006 + passDist * 0.0008 + Math.max(0, defMod.interceptBonus) * 0.11 - attMod.passSecurityMod * 0.06) *
         pressFactor *
-        riskFactor,
+        riskFactor *
+        this.conditions.interception,
       0.007,
       0.085,
     );
@@ -1430,7 +1439,7 @@ export class KorfballMatchSimulator {
     const skillEdge = (shootSkill * 0.72 + composureSkill * 0.28 - 58) * 0.0032;
     const pressurePenalty = wasFreeShot ? 0 : -0.09 - Math.max(0, markingSkill - 50) * 0.0016;
     const clockPenalty = this.ball.shotClock <= 3 ? -0.05 : 0;
-    const prob = clamp((baseProb + skillEdge + pressurePenalty + clockPenalty) * this.getHomeEdge(attTeam), 0.05, 0.65);
+    const prob = clamp((baseProb + skillEdge + pressurePenalty + clockPenalty) * this.getHomeEdge(attTeam) * this.conditions.shooting, 0.05, 0.65);
 
     // Visual shot arc toward korf.
     this.ball.flight = {

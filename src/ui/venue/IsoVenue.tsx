@@ -137,10 +137,19 @@ export function IsoVenue({ club, area, selected, onSelect, weather, cutaway }: P
         {spot('recovery', [-hx + 8, 5, -hz - 6])}
         {spot('gym', [-hx + 22, 5, -hz - 6])}
         {spot('hospitality', [12, 8, -hz - 6])}
+        {spot('changingRooms', [23, 4.5, -hz - 6])}
+        {spot('access', [hx + 3, 2, 4], (
+          <g>
+            <Quad points={[[hx + 0.5, 0, -10], [hx + 7, 0, -10], [hx + 7, 0, 12], [hx + 0.5, 0, 12]]} fill="#3f3f46" />
+            {Array.from({ length: tier('access') * 3 }, (_, i) => (
+              <Box key={i} x={hx + 1.5 + (i % 2) * 3} z={-9 + Math.floor(i / 2) * 3.6} w={2} d={2.6} h={1} color={i % 3 ? '#cbd5e1' : primary} />
+            ))}
+          </g>
+        ))}
       </>
     );
   } else if (area === 'field') {
-    const owned = venue.fieldTenure === 'owned';
+    const owned = venue.fieldTenure !== 'rental';
     const grass = tier('surface') >= 2 ? '#2f9e44' : tier('surface') === 1 ? '#3f8f4a' : venue.fieldCondition < 55 ? '#8a7b4f' : '#5a8a46';
     scene = (
       <>
@@ -178,6 +187,12 @@ export function IsoVenue({ club, area, selected, onSelect, weather, cutaway }: P
         {spot('floodlights', [25, 15, -16])}
         {spot('korfs', [13.33, 6, 0])}
         {spot('fieldStand', [0, 5, -18])}
+        {spot('fieldChanging', [-19, 4, 17], (
+          <Box x={-24} z={15} w={10} d={4} h={tier('fieldChanging') ? 1.5 + tier('fieldChanging') : 0.2} color={tier('fieldChanging') ? '#a78bfa' : '#64748b'} />
+        ))}
+        {spot('storage', [19, 3, 17], (
+          <Box x={16} z={15} w={3 + tier('storage') * 2} d={3} h={tier('storage') ? 2.4 : 0.2} color={tier('storage') ? '#b45309' : '#64748b'} />
+        ))}
       </>
     );
   } else {

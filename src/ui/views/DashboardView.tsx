@@ -844,7 +844,7 @@ export function DashboardView() {
                   <div>
                     <div className="text-sm font-extrabold">{isHome ? club.name : nextOpp.name}</div>
                     <div className="text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-                      {isHome ? club.identity.arena : nextOpp.identity.arena}
+                      {venueName(isHome ? club : nextOpp)}
                     </div>
                   </div>
                 </div>

@@ -1,5 +1,5 @@
 import type { SeededRng } from '../rng';
-import { partTier } from './venue';
+import { partTier, weatherEffects } from './venue';
 import type { Weather } from '../types';
 import { TUNING } from '../tuning';
 import { practiseTactics } from '../familiarity';
@@ -55,7 +55,7 @@ export function applyFriendly(
     p.fitness = Math.max(25, p.fitness - c.friendlyFitnessCost);
     p.form = Math.min(95, p.form + c.friendlyFormGain);
     p.morale = Math.min(100, p.morale + 1);
-    if (rng.chance(c.friendlyInjuryRisk)) {
+    if (rng.chance(c.friendlyInjuryRisk * weatherEffects(club, weather).injuryMultiplier)) {
       p.injuryMatches = 1;
       injured.push(`${p.firstName} ${p.lastName}`);
     }

@@ -40,12 +40,16 @@ export const VENUE_PARTS: readonly VenuePartDef[] = [
   { id: 'recovery', area: 'hall', label: 'Recovery room', icon: '🧊', maxTier: 3, cost: 15, minTenure: 'rental', works: false, upkeep: 0.05, effect: 'Faster weekly recovery', recovery: 1, injury: 0.01 },
   { id: 'gym', area: 'hall', label: 'Gym', icon: '🏋️', maxTier: 3, cost: 15, minTenure: 'rental', works: false, upkeep: 0.05, effect: 'Better training', training: 0.025 },
   { id: 'hospitality', area: 'hall', label: 'Hospitality', icon: '🥂', maxTier: 3, cost: 22, minTenure: 'lease', works: true, upkeep: 0.05, effect: 'Extra income per home match', income: 0.6, demand: 0.01 },
+  { id: 'changingRooms', area: 'hall', label: 'Changing rooms', icon: '🚿', maxTier: 3, cost: 10, minTenure: 'rental', works: true, upkeep: 0.03, effect: 'Warm showers, fewer injuries', injury: 0.008, demand: 0.003 },
+  { id: 'access', area: 'hall', label: 'Access & transport', icon: '♿', maxTier: 3, cost: 14, minTenure: 'rental', works: true, upkeep: 0.03, effect: 'Accessible seats, toilets and parking bring more fans', demand: 0.025 },
   // Field
   { id: 'surface', area: 'field', label: 'Playing surface', icon: '🌱', maxTier: 3, cost: 14, minTenure: 'owned', works: true, upkeep: 0.04, effect: 'Better training, fewer injuries', training: 0.02, injury: 0.02 },
   { id: 'drainage', area: 'field', label: 'Drainage', icon: '💧', maxTier: 3, cost: 10, minTenure: 'owned', works: true, upkeep: 0.02, effect: 'Rain matters less' },
   { id: 'floodlights', area: 'field', label: 'Floodlights', icon: '🔦', maxTier: 3, cost: 10, minTenure: 'owned', works: false, upkeep: 0.03, effect: 'Better evening sessions', training: 0.015 },
   { id: 'korfs', area: 'field', label: 'Korfs', icon: '🧺', maxTier: 3, cost: 4, minTenure: 'rental', works: false, upkeep: 0, effect: 'Sharper shooting practice', training: 0.01 },
   { id: 'fieldStand', area: 'field', label: 'Small stand', icon: '🏟️', maxTier: 2, cost: 12, minTenure: 'owned', works: true, upkeep: 0.02, effect: 'Fans watch training days', demand: 0.015 },
+  { id: 'fieldChanging', area: 'field', label: 'Changing rooms', icon: '🚿', maxTier: 2, cost: 8, minTenure: 'rental', works: true, upkeep: 0.02, effect: 'Fewer injuries after outdoor sessions', injury: 0.01 },
+  { id: 'storage', area: 'field', label: 'Storage & upkeep shed', icon: '🧰', maxTier: 2, cost: 5, minTenure: 'rental', works: false, upkeep: 0.01, effect: 'The field wears less' },
   // Campus (owned hall only)
   { id: 'trainingHall', area: 'campus', label: 'Training hall', icon: '🏫', maxTier: 2, cost: 90, minTenure: 'owned', works: true, upkeep: 0.25, effect: 'Training and school rental income', training: 0.03, income: 0.8 },
   { id: 'extraFields', area: 'campus', label: 'Extra fields', icon: '🥅', maxTier: 2, cost: 40, minTenure: 'owned', works: true, upkeep: 0.1, effect: 'Room for youth and reserves', training: 0.015 },
@@ -135,12 +139,13 @@ export function venueEffects(club: Pick<Club, 'venue' | 'facilityLevel'>): Venue
     upkeep += def.upkeep * tier;
   }
   if (v.fieldTenure === 'owned') upkeep += cfg.ownedFieldUpkeep;
+  if (v.fieldTenure === 'shared') upkeep += cfg.sharedFieldUpkeep;
   upkeep += cfg.tenureUpkeep[v.hallTenure];
   upkeep += cfg.maintenance[v.maintenance].cost;
   const worstFloor = v.hallCondition < cfg.wornBelow ? 0.04 : 0;
   return {
     capacity,
-    demand: 1 + Math.min(cfg.caps.demand, demand),
+    demand: (1 + Math.min(cfg.caps.demand, demand)) * (v.hallCondition < cfg.wornBelow ? 1 - cfg.runDownDemand : 1),
     recovery: Math.min(cfg.caps.recovery, Math.round(recovery)),
     injuryMultiplier: 1 - Math.min(cfg.caps.injury, injury) + worstFloor,
     trainingMultiplier: 1 + Math.min(cfg.caps.training, training),
@@ -180,7 +185,9 @@ export function wearVenue(club: Club, hostedMatch: boolean, weather: Weather): v
   const care = cfg.maintenance[v.maintenance].repair;
   const clamp = (n: number) => Math.round(Math.min(100, Math.max(cfg.conditionFloor, n)) * 10) / 10;
   const hallWear = 0.6 + (hostedMatch ? 0.8 : 0);
-  const fieldWear = 0.9 + (weather === 'dry' ? 0 : 0.8 * (1 - partTier(club, 'drainage') / 3));
+  const fieldWear =
+    (0.9 + (weather === 'dry' ? 0 : 0.8 * (1 - partTier(club, 'drainage') / 3))) *
+    (1 - cfg.storageCare * partTier(club, 'storage'));
   club.venue = {
     ...v,
     hallCondition: clamp(v.hallCondition - hallWear + care),
@@ -192,6 +199,7 @@ export type VenueActionId =
   | { kind: 'part'; part: VenuePartId }
   | { kind: 'level' }
   | { kind: 'field' }
+  | { kind: 'shareField' }
   | { kind: 'lease' }
   | { kind: 'ownHall' };
 
@@ -220,10 +228,12 @@ export function checkVenueAction(club: Club, action: VenueActionId, offSeason: b
     label = `${def.label} tier ${Math.min(def.maxTier, tier + 1)}`;
     works = def.works;
     if (tier >= def.maxTier) blocked = 'Already at the highest tier.';
-    else if (TENURE_RANK[tenure] < TENURE_RANK[def.minTenure]) {
+    else if (def.area === 'field' && def.minTenure === 'owned' && tenure === 'shared') {
+      if (tier >= cfg.sharedFieldTier) blocked = 'A higher tier needs your own field.';
+    } else if ((TENURE_RANK[tenure as VenueTenure] ?? 0) < TENURE_RANK[def.minTenure]) {
       blocked =
         def.area === 'field'
-          ? 'Needs your own field.'
+          ? 'Needs your own or a shared field.'
           : def.minTenure === 'owned'
             ? 'Needs your own hall.'
             : 'Not allowed in a rental hall. Needs a club-managed lease.';
@@ -237,9 +247,13 @@ export function checkVenueAction(club: Club, action: VenueActionId, offSeason: b
       blocked = `${TENURE_LABELS[v.hallTenure]} cap reached (level ${HALL_LEVEL_CAP[v.hallTenure]}).`;
     }
   } else if (action.kind === 'field') {
-    cost = cfg.fieldPrice;
+    cost = cfg.fieldPrice - (v.fieldTenure === 'shared' ? cfg.sharedFieldPrice : 0);
     label = 'Buy your own field';
     if (v.fieldTenure === 'owned') blocked = 'You already own your field.';
+  } else if (action.kind === 'shareField') {
+    cost = cfg.sharedFieldPrice;
+    label = 'Share a ground with a neighbouring club';
+    if (v.fieldTenure !== 'rental') blocked = v.fieldTenure === 'owned' ? 'You already own your field.' : 'You already share a ground.';
   } else if (action.kind === 'lease') {
     cost = cfg.leaseFee;
     label = 'Sign a club-managed lease';
@@ -289,6 +303,9 @@ export function applyVenueAction(club: Club, action: VenueActionId, offSeason: b
   } else if (action.kind === 'field') {
     venue.fieldTenure = 'owned';
     venue.fieldCondition = 100;
+  } else if (action.kind === 'shareField') {
+    venue.fieldTenure = 'shared';
+    venue.fieldCondition = 90;
   } else if (action.kind === 'lease') venue.hallTenure = 'lease';
   else venue.building = 'ownHall';
   return next;
@@ -349,7 +366,7 @@ export function aiVenueInvest(club: Club, chance: (p: number) => boolean): Club 
     return !check.blocked && (c.budget ?? 0) - check.cost >= buffer;
   };
   let next = club;
-  for (const kind of ['ownHall', 'lease', 'field'] as const) {
+  for (const kind of ['ownHall', 'lease', 'field', 'shareField'] as const) {
     if (affordable(next, { kind }) && chance(0.35)) return applyVenueAction(next, { kind }, true);
   }
   const options = VENUE_PARTS.filter((p) => affordable(next, { kind: 'part', part: p.id })).sort(
@@ -384,4 +401,44 @@ export function roundConditions(club: Club, weather: Weather): RoundConditions {
     training: Math.round(venue.trainingMultiplier * sky.trainingMultiplier * 100),
     injuryRisk: Math.round(venue.injuryMultiplier * sky.injuryMultiplier * 100),
   };
+}
+
+/** Small home advantage from a full hall; an empty hall takes it away. */
+export function atmosphere(fill: number): number {
+  const c = TUNING.venue;
+  const share = (fill - c.atmosphereNeutralFill) / (1 - c.atmosphereNeutralFill);
+  return Math.min(1, Math.max(-1, share)) * c.atmosphere;
+}
+
+/** Shot chance multiplier of the home court, the same for both teams. */
+export function courtShooting(club: Pick<Club, 'venue'>): number {
+  const c = TUNING.venue.courtShooting;
+  const worn = venueOf(club).hallCondition < TUNING.venue.wornBelow ? c.worn : 0;
+  return 1 + partTier(club, 'lights') * c.lights + partTier(club, 'floor') * c.floor - worn;
+}
+
+/** How rain and cold change a match on the outdoor field. Drainage softens rain. */
+export function outdoorEffects(
+  club: Pick<Club, 'venue'>,
+  weather: Weather,
+): { shooting: number; interception: number; stamina: number } {
+  if (weather === 'dry') return { shooting: 1, interception: 1, stamina: 1 };
+  const base = TUNING.outdoor[weather];
+  const soften = weather === 'rain' ? 1 - (0.5 * partTier(club, 'drainage')) / 3 : 1;
+  return {
+    shooting: 1 + (base.shooting - 1) * soften,
+    interception: 1 + (base.interception - 1) * soften,
+    stamina: 1 + (base.stamina - 1) * soften,
+  };
+}
+
+/** The youth academy needs its own training ground to grow. */
+export function academyFieldBlock(club: Pick<Club, 'venue'>, nextLevel: number): string | undefined {
+  if (nextLevel >= 2 && venueOf(club).fieldTenure === 'rental') {
+    return 'The academy needs a field of its own or a shared ground first (Venue & Fans).';
+  }
+  if (nextLevel >= 3 && partTier(club, 'surface') < 1) {
+    return 'Academy level 3 needs a better playing surface first (Venue & Fans).';
+  }
+  return undefined;
 }

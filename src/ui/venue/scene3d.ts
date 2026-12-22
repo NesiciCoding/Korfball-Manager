@@ -169,6 +169,13 @@ export function createVenueScene(
         if (y > 0) box(room.x, x1, 0, 3, z0, z0 + room.d, 0x94a3b8, 'level');
       }
     }
+    // Car park and accessible entrance on the east side.
+    box(hx + 0.5, hx + 8, -0.3, -0.05, -10, 12, 0x3f3f46, 'access');
+    for (let i = 0; i < t('access') * 3; i++) {
+      const x = hx + 1.5 + (i % 2) * 3.5;
+      const z = -9 + Math.floor(i / 2) * 3.6;
+      box(x, x + 2, -0.05, 1, z, z + 2.6, i % 3 ? 0xcbd5e1 : m.primaryColor, 'access');
+    }
     // Camera platform on the TV side.
     box(-1.75, 1.75, rows * 0.4 + 0.6, rows * 0.4 + 0.8, hz - 2.6, hz - 0.1, 0x2b2f33);
   }
@@ -187,6 +194,8 @@ export function createVenueScene(
       box(cx + x - 1, cx + x + 1, 14, 14.8, cz + z - 0.6, cz + z + 0.6, 0xfff3b0, 'floodlights');
     }
     for (let r = 0; r < t('fieldStand') * 2; r++) box(cx - 16, cx + 16, 0, 0.6 + r * 0.45, cz - 16 - (r + 1) * 0.9, cz - 16 - r * 0.9, m.primaryColor, 'fieldStand');
+    box(cx - 24, cx - 14, 0, t('fieldChanging') ? 1.5 + t('fieldChanging') : 0.2, cz + 18, cz + 22, t('fieldChanging') ? 0xa78bfa : 0x6b7280, 'fieldChanging');
+    box(cx + 16, cx + 19 + t('storage') * 2, 0, t('storage') ? 2.4 : 0.2, cz + 18, cz + 21, t('storage') ? 0xb45309 : 0x6b7280, 'storage');
     if (!m.fieldOwned) {
       for (const z of [-17, 17]) box(cx - 26, cx + 26, 0.9, 1.05, cz + z, cz + z + 0.1, 0xf97316);
     }
