@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import {
   fansOf,
-  venueEffects,
   BOARD_PROMISE_KINDS,
   BOARD_REQUEST_INFO,
   BOARD_REQUEST_KINDS,
   activeBoardPromiseCount,
   PREPARATION_OPTIONS,
+  WEATHER_LABELS,
   venueName,
   openMediaQuestion,
   preparationOf,
@@ -380,10 +380,18 @@ export function DashboardView() {
                     Staff wages: <strong>€{roundReview.staffWages}k</strong>
                   </div>
                 )}
-                {venueEffects(club).recovery > 0 && (
-                  <span>
-                    Venue recovery: <strong>+{venueEffects(club).recovery}</strong> fitness
-                  </span>
+                {roundReview.conditions && (
+                  <div>
+                    {WEATHER_LABELS[roundReview.conditions.weather]} on the field · Training{' '}
+                    <strong>{roundReview.conditions.training}%</strong> · Injury risk{' '}
+                    <strong>{roundReview.conditions.injuryRisk}%</strong>
+                    {roundReview.conditions.recovery > 0 && (
+                      <>
+                        {' '}
+                        · Venue recovery <strong>+{roundReview.conditions.recovery}</strong>
+                      </>
+                    )}
+                  </div>
                 )}
                 {roundReview.upkeep !== undefined && roundReview.upkeep > 0 && (
                   <div>

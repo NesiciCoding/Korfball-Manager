@@ -20,6 +20,7 @@ import type {
   LoanDeal,
   TransferNegotiation,
 } from '../engine';
+import type { RoundConditions } from '../engine';
 import type { ClubLegend, CoachingStyleId, PlayerLegacy } from '../engine';
 import type { PlayerRole, SquadViewId } from '../engine';
 import {
@@ -91,6 +92,8 @@ export interface RoundReview {
   matchIncome?: number;
   /** Facility upkeep paid by the managed club this round (thousands of euros). */
   upkeep?: number;
+  /** What the venue and the weather did to the squad this round. */
+  conditions?: RoundConditions;
   /** Sponsor deal target results when the last round decided the season. */
   sponsorDealResults?: Array<{
     slot: string;
@@ -133,6 +136,7 @@ export function mergeRoundReview(previous: RoundReview | undefined, next: RoundR
     sponsorIncome: sum(previous.sponsorIncome, next.sponsorIncome),
     matchIncome: sum(previous.matchIncome, next.matchIncome),
     upkeep: sum(previous.upkeep, next.upkeep),
+    conditions: next.conditions ?? previous.conditions,
     venueIncome: sum(previous.venueIncome, next.venueIncome),
     merchIncome: sum(previous.merchIncome, next.merchIncome),
     staffWages: sum(previous.staffWages, next.staffWages),
