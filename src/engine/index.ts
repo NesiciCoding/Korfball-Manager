@@ -13,6 +13,7 @@ export * from './season/cup';
 export * from './season/superCup';
 export * from './season/promotionPlayoff';
 export * from './season/news';
+export * from './season/history';
 export * from './season/honours';
 export * from './season/manager';
 export * from './season/standings';

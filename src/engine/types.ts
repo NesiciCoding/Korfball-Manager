@@ -547,6 +547,12 @@ export interface SeasonHistoryEntry {
   managedBoardBonus?: number;
   /** Division the managed club played in that season. */
   managedDivision?: number;
+  /** Club managed in that season (for club history after a job move). */
+  managedClubId?: string;
+  /** League points of the managed club that season. */
+  managedPoints?: number;
+  /** Top league scorer of the managed club that season. */
+  managedTopScorer?: { playerId: string; playerName: string; goals: number };
   /** True when the managed club won promotion that season. */
   managedPromoted?: boolean;
   /** True when the managed club was relegated that season. */

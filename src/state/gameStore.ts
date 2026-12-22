@@ -98,6 +98,7 @@ export type NavTab =
   | 'match'
   | 'transfers'
   | 'league'
+  | 'history'
   | 'help'
   | 'settings';
 
@@ -1310,6 +1311,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           clubName: scorerLookup.get(st.playerId)!.clubName,
           goals: st.goals,
         }));
+      const managedScorer = Object.values(nextPlayerStats)
+        .filter((st) => st.clubId === managedId && st.goals > 0 && scorerLookup.has(st.playerId))
+        .sort((a, b) => b.goals - a.goals || b.assists - a.assists)[0];
+      const managedTopScorer = managedScorer
+        ? {
+            playerId: managedScorer.playerId,
+            playerName: scorerLookup.get(managedScorer.playerId)!.name,
+            goals: managedScorer.goals,
+          }
+        : undefined;
+      const managedPoints = managedIndex >= 0 ? standings[managedIndex]!.points : undefined;
 
       history.push({
         seasonNumber: world.seasonNumber,
@@ -1340,6 +1352,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         boardCupTargetRound,
         boardCupTargetMet,
         managedDivision,
+        managedClubId: managedId,
+        managedPoints,
+        managedTopScorer,
         managedPromoted,
         managedRelegated,
       });
