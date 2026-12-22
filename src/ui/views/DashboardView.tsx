@@ -7,6 +7,7 @@ import {
   BOARD_REQUEST_KINDS,
   activeBoardPromiseCount,
   PREPARATION_OPTIONS,
+  openMediaQuestion,
   preparationOf,
   scoutedWeakSpots,
   type MatchPreparation,
@@ -75,6 +76,8 @@ export function DashboardView() {
   const widgets = settings.dashboardWidgets;
   const scout = getScoutReport();
   const setPreparation = useGameStore((s) => s.setPreparation);
+  const answerMedia = useGameStore((s) => s.answerMedia);
+  const press = openMediaQuestion(activeSave.world.seasonNumber, activeSave.currentRound, activeSave.answeredMedia ?? []);
   const scoutedOpponent = scout
     ? activeSave.world.clubs.find((c) => c.name === scout.opponentName)
     : undefined;
@@ -597,6 +600,32 @@ export function DashboardView() {
           </div>
         ))}
       </div>
+
+      {press && (
+        <section
+          className="km-card rounded-lg border"
+          style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-accent)' }}
+          aria-label="Press question"
+        >
+          <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+            The press asks
+          </h2>
+          <p className="mt-1 text-sm">{press.question}</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {press.answers.map((a, i) => (
+              <button
+                key={a.label}
+                type="button"
+                onClick={() => void answerMedia(i)}
+                className="rounded border px-2 py-1 text-[11px] font-semibold"
+                style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+              >
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Board requests and promises */}
       <section

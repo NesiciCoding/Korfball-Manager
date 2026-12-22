@@ -20,6 +20,7 @@ import type {
   LoanDeal,
   TransferNegotiation,
 } from '../engine';
+import type { ClubLegend, CoachingStyleId, PlayerLegacy } from '../engine';
 import type { PlayerRole, SquadViewId } from '../engine';
 import {
   buildDefaultTactics,
@@ -232,6 +233,12 @@ export interface SaveGameData {
   updatedAt: string;
   version: number;
   world: LeagueWorld;
+  /** Manager profile. Older saves coach as all-rounders. */
+  coachingStyle?: CoachingStyleId;
+  /** Keys of press questions already answered. */
+  answeredMedia?: string[];
+  playerCareers?: Record<string, PlayerLegacy>;
+  clubLegends?: ClubLegend[];
   seasonPlayerStats: Record<string, PlayerSeasonTotals>;
   matchSummaries: Record<string, SavedMatchSummary>;
   /** Completed season history (champion, awards, final table, board target). */
@@ -686,6 +693,10 @@ export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameD
       updatedAt: new Date().toISOString(),
       version: parsed.version ?? 1,
       world: parsed.world,
+      coachingStyle: parsed.coachingStyle,
+      answeredMedia: parsed.answeredMedia,
+      playerCareers: parsed.playerCareers,
+      clubLegends: parsed.clubLegends,
       seasonPlayerStats: parsed.seasonPlayerStats ?? {},
       matchSummaries: parsed.matchSummaries ?? {},
       seasonHistory: parsed.seasonHistory ?? [],

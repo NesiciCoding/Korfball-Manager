@@ -1,4 +1,5 @@
 import { applyFanResult, merchandiseIncome, seasonTicketIncome } from './fans';
+import { coachingTraining } from './profile';
 import { preparationInjuryMultiplier, preparationOf, preparationRecovery, scoutingCost } from '../preparation';
 import { practiseTactics } from '../familiarity';
 import { playReserveRound, type ReserveReport } from './reserves';
@@ -931,7 +932,7 @@ export function applyPostMatchConditions(
         }
       }
       if (preparationOf(club) !== 'rest') {
-        applyWeeklyTraining(club, rng, report, venue.trainingMultiplier * sky.trainingMultiplier);
+        applyWeeklyTraining(club, rng, report, venue.trainingMultiplier * sky.trainingMultiplier * coachingTraining(club));
       }
       if (!isGuestClub) {
         const reserve = playReserveRound(club, new Set(played.keys()), rng);

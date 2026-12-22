@@ -1,3 +1,4 @@
+import { TUNING } from '../../engine';
 import {
   boardTargetLabel,
   buildClubSeasonRecords,
@@ -34,6 +35,8 @@ export function HistoryView() {
     round === undefined || !cupComp
       ? '—'
       : cupTargetLabel(round, cupComp.cup.totalRounds, cupComp.cup.playInRound ?? false);
+
+  const legends = (activeSave?.clubLegends ?? []).filter((l) => l.clubId === activeSave?.managedClubId);
 
   return (
     <div className="space-y-3">
@@ -261,6 +264,29 @@ export function HistoryView() {
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+      <section
+        className="km-card rounded-lg border"
+        style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
+      >
+        <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+          Club legends
+        </h2>
+        {legends.length === 0 ? (
+          <p className="mt-2 text-xs">
+            No legends yet. A player who retires after {TUNING.coaching.legendMatches} matches or{' '}
+            {TUNING.coaching.legendGoals} goals for you joins the hall of fame.
+          </p>
+        ) : (
+          <ul className="mt-2 space-y-1 text-xs">
+            {legends.map((l) => (
+              <li key={l.playerId}>
+                <strong>{l.name}</strong> · {l.seasons} seasons, {l.matches} matches, {l.goals} goals · retired after season{' '}
+                {l.retiredAfterSeason}
+              </li>
+            ))}
+          </ul>
         )}
       </section>
     </div>

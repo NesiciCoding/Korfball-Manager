@@ -158,6 +158,17 @@ export const TUNING = {
     restRecovery: 6,
     restInjuryMultiplier: 0.75,
   },
+  coaching: {
+    edge: 0.015,
+    cost: 0.01,
+    youthTraining: 1.1,
+    /** Familiarity of the starting styles at a new career. */
+    startFamiliarity: 72,
+    mediaEveryRounds: 4,
+    /** A retiring player needs this many matches or goals to become a legend. */
+    legendMatches: 60,
+    legendGoals: 120,
+  },
   calendar: {
     maxFriendlies: 3,
     friendlyIncome: 2,

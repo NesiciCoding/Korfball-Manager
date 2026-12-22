@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { COACHING_STYLES, type CoachingStyleId } from '../../engine';
 import {
   boardCupTargetLabel,
   boardTargetLabel,
@@ -41,6 +42,7 @@ export function NewCareerView() {
   const [selectedClubIdx, setSelectedClubIdx] = useState(4); // KV Maasland mid-table default
   const [saveName, setSaveName] = useState('');
   const [difficulty, setDifficulty] = useState<DifficultyId>('normal');
+  const [coachingStyle, setCoachingStyle] = useState<CoachingStyleId>('balanced');
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -54,6 +56,7 @@ export function NewCareerView() {
       saveName,
       theme: settings.theme,
       difficulty,
+      coachingStyle,
     });
   };
 
@@ -218,6 +221,25 @@ export function NewCareerView() {
               </div>
             </div>
 
+            <label className="mb-4 block text-xs">
+              <span className="font-semibold">Coaching style</span>
+              <select
+                value={coachingStyle}
+                onChange={(e) => setCoachingStyle(e.target.value as CoachingStyleId)}
+                className="mt-1 block w-full rounded border px-2 py-1.5 text-xs"
+                style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)', color: 'var(--km-text)' }}
+              >
+                {COACHING_STYLES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <span className="mt-1 block text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                {COACHING_STYLES.find((c) => c.id === coachingStyle)?.bonus}{' '}
+                {COACHING_STYLES.find((c) => c.id === coachingStyle)?.tradeOff}
+              </span>
+            </label>
             <div className="mt-4">
               <div className="mb-2 text-xs font-semibold">Difficulty</div>
               <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Difficulty selection">
