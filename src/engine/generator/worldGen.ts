@@ -4,6 +4,7 @@ import { clamp, SeededRng } from '../rng';
 import { buildDefaultTactics } from '../season/aiManager';
 import { generateDoubleRoundRobin, leagueFixturePrefix } from '../season/scheduler';
 import { generateCup } from '../season/cup';
+import { generateContinentalCup, selectContinentalParticipants } from '../season/continentalCup';
 import { SECOND_DIVISION_NAME, divisionCompetitionId } from '../season/competitions';
 import type {
   Club,
@@ -145,6 +146,60 @@ export function createClubRoster(rng: SeededRng, clubId: string, tier: number): 
   return roster;
 }
 
+const INTERNATIONAL_TEMPLATES: ReadonlyArray<{
+  name: string;
+  country: string;
+  city: string;
+  arena: string;
+  code: string;
+  primaryColor: string;
+  secondaryColor: string;
+  founded: number;
+  tier: number;
+}> = [
+  { name: 'Antwerp Korfbal', country: 'Belgium', city: 'Antwerp', arena: 'Lotto Arena', code: 'ANT', primaryColor: '#c8102e', secondaryColor: '#ffffff', founded: 1954, tier: 4 },
+  { name: 'Keulen Korfball', country: 'Germany', city: 'Cologne', arena: 'Lanxess Halle', code: 'KEU', primaryColor: '#1f3a93', secondaryColor: '#f4d03f', founded: 1961, tier: 4 },
+  { name: 'Lille Korf Club', country: 'France', city: 'Lille', arena: 'Palais Saint-Sauveur', code: 'LIL', primaryColor: '#e63946', secondaryColor: '#1d3557', founded: 1968, tier: 3 },
+  { name: 'Londen Korfball', country: 'England', city: 'London', arena: 'Copper Box Arena', code: 'LON', primaryColor: '#00247d', secondaryColor: '#cf142b', founded: 1972, tier: 4 },
+  { name: 'Kopenhagen KC', country: 'Denmark', city: 'Copenhagen', arena: 'Royal Arena', code: 'KOB', primaryColor: '#a8192e', secondaryColor: '#ffffff', founded: 1948, tier: 3 },
+  { name: 'Wenen Korfball', country: 'Austria', city: 'Vienna', arena: 'Wiener Stadthalle', code: 'WEN', primaryColor: '#d90429', secondaryColor: '#edf2f4', founded: 1959, tier: 2 },
+  { name: 'Barcelona Korf', country: 'Spain', city: 'Barcelona', arena: 'Palau Blaugrana', code: 'BAR', primaryColor: '#a50044', secondaryColor: '#004d98', founded: 1976, tier: 4 },
+  { name: 'Malmö Korfball', country: 'Sweden', city: 'Malmö', arena: 'Malmö Arena', code: 'MAL', primaryColor: '#006aa7', secondaryColor: '#fecc00', founded: 1966, tier: 3 },
+];
+
+/** Creates the 8 international guest clubs that enter the Continental Cup. */
+export function generateInternationalClubs(seed: number): Club[] {
+  const rng = new SeededRng((seed ^ 0x1e71e) >>> 0);
+  return INTERNATIONAL_TEMPLATES.map((tpl, idx) => {
+    const id = `intl-${idx + 1}`;
+    const roster = createClubRoster(rng, id, tpl.tier);
+    const contractSpan = TUNING.contracts.initialMaxYears - TUNING.contracts.initialMinYears + 1;
+    roster.forEach((player, playerIdx) => {
+      player.contractEnd = TUNING.contracts.initialMinYears + (playerIdx % contractSpan);
+    });
+    return {
+      id,
+      name: tpl.name,
+      identity: {
+        primaryColor: tpl.primaryColor,
+        secondaryColor: tpl.secondaryColor,
+        city: tpl.city,
+        arena: tpl.arena,
+        founded: tpl.founded,
+        code: tpl.code,
+      },
+      tier: tpl.tier,
+      division: 0,
+      country: tpl.country,
+      roster,
+      defaultTactics: buildDefaultTactics(roster),
+      budget: TUNING.economy.budgetBase + tpl.tier * TUNING.economy.budgetPerTier,
+      trainingFocus: 'balanced',
+      facilityLevel: 1,
+    };
+  });
+}
+
 /**
  * Generates a Dutch/Belgian-inspired fictional indoor korfball world with two
  * divisions of 10 clubs each and a national cup. Uses the first
@@ -210,11 +265,23 @@ export function generateLeagueWorld(
     generateCup(clubs, 1, leagueRounds, new SeededRng((seed ^ 0x51f15e) >>> 0)),
   );
 
-  return {
+  const internationalClubs = generateInternationalClubs(seed);
+  const world: LeagueWorld = {
     name,
     seasonNumber: 1,
     seed,
     clubs,
+    internationalClubs,
     competitions,
   };
+  competitions.push(
+    generateContinentalCup(
+      selectContinentalParticipants(world),
+      internationalClubs.map((c) => c.id),
+      1,
+      leagueRounds,
+      new SeededRng((seed ^ 0xc0a7) >>> 0),
+    ),
+  );
+  return world;
 }

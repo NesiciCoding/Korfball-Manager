@@ -108,6 +108,8 @@ export interface Club {
   trainingFocus?: TrainingFocus;
   /** Facility level (1-5). Higher levels add home match income. */
   facilityLevel?: number;
+  /** Home country of an international guest club (domestic clubs leave this unset). */
+  country?: string;
   /** Consecutive losses in the current run (reset by a win or draw). */
   lossStreak?: number;
 }
@@ -352,6 +354,7 @@ export type CompetitionStage =
   | 'playoff_semi'
   | 'playoff_final'
   | 'cup'
+  | 'continental_cup'
   | 'supercup'
   | 'promotion_playoff';
 
@@ -455,6 +458,18 @@ export interface CupCompetition {
 }
 
 /**
+ * The Continental Cup: a knockout cup for the best domestic clubs and guest
+ * clubs from other countries. Each round is played inside a league round.
+ */
+export interface ContinentalCupCompetition {
+  id: string;
+  name: string;
+  kind: 'continental_cup';
+  seasonNumber: number;
+  cup: CupStage;
+}
+
+/**
  * The season opener between the league champion and the cup winner.
  * It is played before league round 1.
  */
@@ -479,10 +494,11 @@ export interface PromotionPlayoffCompetition {
   fixture: Fixture;
 }
 
-/** One competition in the world (league, cup, super cup or promotion play-off). */
+/** One competition in the world (league, cup, continental cup, super cup or promotion play-off). */
 export type Competition =
   | LeagueCompetition
   | CupCompetition
+  | ContinentalCupCompetition
   | SuperCupCompetition
   | PromotionPlayoffCompetition;
 
@@ -491,6 +507,8 @@ export interface LeagueWorld {
   seasonNumber: number;
   seed: number;
   clubs: Club[];
+  /** Guest clubs from other countries that play in the Continental Cup. */
+  internationalClubs?: Club[];
   competitions: Competition[];
 }
 
@@ -525,6 +543,10 @@ export interface SeasonHistoryEntry {
   cupRunnerUpClubId?: string;
   /** Winner of the Super Cup that opened that season. */
   superCupWinnerClubId?: string;
+  /** Winner of the Continental Cup that season. */
+  continentalCupWinnerClubId?: string;
+  /** Runner-up of the Continental Cup that season. */
+  continentalCupRunnerUpClubId?: string;
   /** Top scorers of that season (goals in all competitions), kept for records. */
   topScorers?: Array<{ playerId: string; playerName: string; clubName: string; goals: number }>;
   /** Board confidence of the managed club after that season (0-100). */

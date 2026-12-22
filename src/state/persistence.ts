@@ -22,19 +22,23 @@ import {
   createManagerCareer,
   defaultBudgetForTier,
   divisionCompetitionId,
+  generateContinentalCup,
   generateCup,
+  generateInternationalClubs,
   generateDoubleRoundRobin,
   generateTransferMarket,
   getBoardCupTarget,
   getLeagueCompetitions,
   leagueFixturePrefix,
   LEAGUE_DEFAULTS,
+  listCompetitionFixtures,
   payCupPrize,
   SECOND_DIVISION_NAME,
   SeededRng,
+  selectContinentalParticipants,
 } from '../engine';
 
-export const SAVE_VERSION = 10;
+export const SAVE_VERSION = 11;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -406,6 +410,26 @@ export function migrateSave(save: SaveGameData): SaveGameData {
   const decidedCup = world.competitions.find((c) => c.kind === 'cup');
   if (decidedCup) payCupPrize(world, decidedCup);
 
+  // Save v11 added the Continental Cup and international guest clubs. Older saves
+  // get the guest clubs and, before the first match of a season, a fresh draw.
+  if (!world.internationalClubs || world.internationalClubs.length < 2) {
+    world.internationalClubs = generateInternationalClubs(world.seed);
+  }
+  const seasonStarted =
+    (save.currentRound ?? 1) > 1 || world.competitions.some((c) => listCompetitionFixtures(c).some((f) => f.played));
+  if (!world.competitions.some((c) => c.kind === 'continental_cup') && !seasonStarted) {
+    const leagueRounds = getLeagueCompetitions(world)[0]?.schedule.totalRegularRounds ?? 18;
+    world.competitions.push(
+      generateContinentalCup(
+        selectContinentalParticipants(world),
+        world.internationalClubs.map((c) => c.id),
+        world.seasonNumber,
+        leagueRounds,
+        new SeededRng((world.seed ^ (world.seasonNumber * 49979687)) >>> 0),
+      ),
+    );
+  }
+
   const managedClub = world.clubs.find((c) => c.id === save.managedClubId);
   const migrated: SaveGameData = {
     ...save,
@@ -422,10 +446,12 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     seasonPlayerStats: save.seasonPlayerStats ?? {},
     matchSummaries: save.matchSummaries ?? {},
     // Save v10 added the manager career record, reputation and job offers.
-    managerCareer: save.managerCareer ?? {
-      ...createManagerCareer(managedClub?.tier ?? 1),
-      seasons: (save.seasonHistory ?? []).length,
-    },
+    managerCareer: save.managerCareer
+      ? { ...save.managerCareer, continentalWins: save.managerCareer.continentalWins ?? 0 }
+      : {
+          ...createManagerCareer(managedClub?.tier ?? 1),
+          seasons: (save.seasonHistory ?? []).length,
+        },
     jobOffers: save.jobOffers ?? [],
     world,
   };
@@ -507,7 +533,7 @@ export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameD
       rawWorld.competitions.some((c) => c && c.kind === 'league' && c.schedule && Array.isArray(c.schedule.fixtures)) &&
       rawWorld.competitions.every((c) => {
         if (!c) return false;
-        if (c.kind === 'cup') return Boolean(c.cup && Array.isArray(c.cup.rounds));
+        if (c.kind === 'cup' || c.kind === 'continental_cup') return Boolean(c.cup && Array.isArray(c.cup.rounds));
         if (c.kind === 'supercup' || c.kind === 'promotion_playoff') return Boolean(c.fixture);
         return Boolean(c.schedule && Array.isArray(c.schedule.fixtures));
       });

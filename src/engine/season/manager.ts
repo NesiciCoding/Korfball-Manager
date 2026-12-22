@@ -9,6 +9,7 @@ export interface ManagerCareerRecord {
   seasons: number;
   leagueTitles: number;
   cupWins: number;
+  continentalWins: number;
   superCupWins: number;
   promotions: number;
   matches: number;
@@ -33,6 +34,7 @@ export interface ManagerSeasonResult {
   cupTargetMet?: boolean;
   leagueTitle?: boolean;
   cupWin?: boolean;
+  continentalWin?: boolean;
   superCupWin?: boolean;
   promoted?: boolean;
 }
@@ -49,6 +51,7 @@ export function createManagerCareer(clubTier: number): ManagerCareerRecord {
     seasons: 0,
     leagueTitles: 0,
     cupWins: 0,
+    continentalWins: 0,
     superCupWins: 0,
     promotions: 0,
     matches: 0,
@@ -86,6 +89,7 @@ export function applyManagerSeason(
   if (result.cupTargetMet) rep += m.reputationCupTargetMet;
   if (result.leagueTitle) rep += m.reputationLeagueTitle;
   if (result.cupWin) rep += m.reputationCupWin;
+  if (result.continentalWin) rep += m.reputationContinentalWin;
   if (result.superCupWin) rep += m.reputationSuperCupWin;
   if (result.promoted) rep += m.reputationPromotion;
   return {
@@ -93,6 +97,7 @@ export function applyManagerSeason(
     seasons: record.seasons + 1,
     leagueTitles: record.leagueTitles + (result.leagueTitle ? 1 : 0),
     cupWins: record.cupWins + (result.cupWin ? 1 : 0),
+    continentalWins: record.continentalWins + (result.continentalWin ? 1 : 0),
     superCupWins: record.superCupWins + (result.superCupWin ? 1 : 0),
     promotions: record.promotions + (result.promoted ? 1 : 0),
     reputation: clamp(roundReputation(rep), 0, 100),

@@ -21,7 +21,9 @@ export function HistoryView() {
   const records = buildClubSeasonRecords(history, club.id, activeSave.managedClubId);
   const trophies = buildManagerTrophyCase(history, activeSave.managedClubId);
   const career = activeSave.managerCareer ?? createManagerCareer(club.tier);
-  const clubMap = new Map(activeSave.world.clubs.map((c) => [c.id, c]));
+  const clubMap = new Map(
+    [...activeSave.world.clubs, ...(activeSave.world.internationalClubs ?? [])].map((c) => [c.id, c]),
+  );
   const leagueComps = getLeagueCompetitions(activeSave.world);
   const cupComp = getCupCompetition(activeSave.world);
   const divisionName = (division?: number) =>
@@ -62,12 +64,13 @@ export function HistoryView() {
             </div>
           </div>
         </div>
-        <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {([
             ['Seasons', career.seasons],
             ['Win rate', `${Math.round(managerWinRate(career) * 100)}%`],
             ['League titles', career.leagueTitles],
             ['Cup wins', career.cupWins],
+            ['Continental Cups', career.continentalWins ?? 0],
             ['Super Cups', career.superCupWins],
             ['Promotions', career.promotions],
           ] as Array<[string, string | number]>).map(([label, value]) => (
@@ -96,7 +99,9 @@ export function HistoryView() {
                   ? `League title · ${divisionName(tier.division)}`
                   : tier.type === 'cup'
                     ? 'National Cup'
-                    : 'Super Cup';
+                    : tier.type === 'continental'
+                      ? 'Continental Cup'
+                      : 'Super Cup';
               return (
                 <span
                   key={`${tier.seasonNumber}-${tier.type}-${index}`}
@@ -155,6 +160,7 @@ export function HistoryView() {
                   const badges: string[] = [];
                   if (record.leagueTitle) badges.push('Champions');
                   if (record.cupWinner) badges.push('Cup winners');
+                  if (record.continentalCupWinner) badges.push('Continental Cup');
                   if (record.superCupWinner) badges.push('Super Cup');
                   if (record.promoted) badges.push('Promoted');
                   if (record.relegated) badges.push('Relegated');

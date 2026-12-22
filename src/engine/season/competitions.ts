@@ -1,5 +1,7 @@
 import type {
+  Club,
   Competition,
+  ContinentalCupCompetition,
   CupCompetition,
   Fixture,
   LeagueCompetition,
@@ -61,6 +63,16 @@ export function getLeagueSchedule(world: LeagueWorld): SeasonSchedule {
 /** Returns the national cup competition of a world, or undefined when there is none. */
 export function getCupCompetition(world: LeagueWorld): CupCompetition | undefined {
   return world.competitions.find((c): c is CupCompetition => c.kind === 'cup');
+}
+
+/** Returns the continental cup competition of a world, or undefined when there is none. */
+export function getContinentalCupCompetition(world: LeagueWorld): ContinentalCupCompetition | undefined {
+  return world.competitions.find((c): c is ContinentalCupCompetition => c.kind === 'continental_cup');
+}
+
+/** Finds a club by id in the domestic leagues or the international guest clubs. */
+export function findClubById(world: LeagueWorld, clubId: string): Club | undefined {
+  return world.clubs.find((c) => c.id === clubId) ?? world.internationalClubs?.find((c) => c.id === clubId);
 }
 
 /** Returns the super cup competition of a world, or undefined when there is none. */

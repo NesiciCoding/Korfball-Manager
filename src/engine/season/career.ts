@@ -7,8 +7,9 @@ import { getDifficulty, TUNING } from '../tuning';
 import { getLeagueCompetitions } from './competitions';
 import { computeStandings } from './standings';
 import { cupTargetLabel, generateCup } from './cup';
+import { generateContinentalCup, selectContinentalParticipants } from './continentalCup';
 import { createSuperCup } from './superCup';
-import { generatePlayer } from '../generator/worldGen';
+import { generateInternationalClubs, generatePlayer } from '../generator/worldGen';
 import type {
   Club,
   Competition,
@@ -659,14 +660,23 @@ export function applyPostMatchConditions(
     }
   }
 
-  for (const club of world.clubs) {
+  // International guests train and recover like domestic clubs so they stay match-fit
+  // and tired domestic clubs are not punished twice in the Continental Cup.
+  for (const club of [...world.clubs, ...(world.internationalClubs ?? [])]) {
     const squadFocus = club.trainingFocus ?? 'balanced';
+    // International guest clubs play their own domestic league too, so they do not
+    // get a free rest week between Continental Cup rounds.
+    const isGuestClub = club.division === 0;
 
     for (const p of club.roster) {
       const focus = p.trainingFocus ?? squadFocus;
       // Recovery between rounds (once per round).
       if (fullRound) {
-        p.fitness = clamp(p.fitness + (focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery), 0, 100);
+        p.fitness = clamp(
+          p.fitness + (isGuestClub ? 0 : focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery),
+          0,
+          100,
+        );
 
         if (p.injuryMatches > 0) {
           p.injuryMatches = Math.max(0, p.injuryMatches - 1);
@@ -1120,6 +1130,9 @@ export function advanceWorldToNextSeason(
   // Strength tier follows the squad strength inside the new division.
   assignDivisionTiers(clubs);
 
+  // Continental Cup qualifiers come from the season that just finished.
+  const continentalParticipants = selectContinentalParticipants(world);
+
   // New round-robin schedule for every division, built from the new division members.
   const competitions: Competition[] = [];
   let leagueRounds = 18;
@@ -1144,11 +1157,27 @@ export function advanceWorldToNextSeason(
   const superCup = createSuperCup(leagueChampionId, cupWinnerId, nextSeason);
   if (superCup) competitions.push(superCup);
 
+  // New Continental Cup draw for the best domestic clubs and international guests.
+  const internationalClubs =
+    world.internationalClubs && world.internationalClubs.length >= 2
+      ? world.internationalClubs
+      : generateInternationalClubs(world.seed);
+  competitions.push(
+    generateContinentalCup(
+      continentalParticipants,
+      internationalClubs.map((c) => c.id),
+      nextSeason,
+      leagueRounds,
+      new SeededRng((world.seed ^ (nextSeason * 49979687)) >>> 0),
+    ),
+  );
+
   return {
     world: {
       ...world,
       seasonNumber: nextSeason,
       clubs,
+      internationalClubs,
       competitions,
     },
     transferMarket,

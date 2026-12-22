@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { getLeagueForClub } from '../../engine';
+import { findClubById, getLeagueForClub } from '../../engine';
 import { useGameStore, type NavTab } from '../../state/gameStore';
 import { ClubBadge } from '../components/Badges';
 import {
@@ -47,8 +47,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const nextFixture = getNextFixture();
   const oppClub =
     nextFixture && activeSave
-      ? activeSave.world.clubs.find(
-          (c) => c.id === (nextFixture.homeClubId === club?.id ? nextFixture.awayClubId : nextFixture.homeClubId),
+      ? findClubById(
+          activeSave.world,
+          nextFixture.homeClubId === club?.id ? nextFixture.awayClubId : nextFixture.homeClubId,
         )
       : undefined;
 
@@ -209,9 +210,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               {nextFixture
                 ? nextFixture.stage === 'regular'
                   ? `ROUND ${nextFixture.round}/${totalRegularRounds}`
-                  : nextFixture.stage === 'cup'
-                    ? `CUP · ${nextFixture.label ?? 'Cup'}`
-                    : nextFixture.stage === 'supercup'
+                  : nextFixture.stage === 'continental_cup'
+                    ? `CONTINENTAL · ${nextFixture.label ?? 'Knockout'}`
+                    : nextFixture.stage === 'cup'
+                      ? `CUP · ${nextFixture.label ?? 'Cup'}`
+                      : nextFixture.stage === 'supercup'
                       ? 'SUPER CUP'
                       : nextFixture.stage === 'promotion_playoff'
                         ? 'PROMOTION PLAY-OFF'

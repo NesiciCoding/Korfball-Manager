@@ -23,6 +23,12 @@ export const TUNING = {
     cupRunnerUpPrize: 12,
     /** Prize for winning a cup tie by round (play-in, Round of 16, Quarter-final, Semi-final). */
     cupRoundPrizes: [1, 2, 4, 8] as readonly number[],
+    /** Continental Cup prize money (thousands of euros): round wins, winner and runner-up. */
+    continentalCup: {
+      roundPrizes: [12, 20, 35] as readonly number[],
+      winnerPrize: 120,
+      runnerUpPrize: 60,
+    },
     /** Base match income (thousands of euros) per match after each round. */
     homeMatchIncomeMin: 1,
     homeMatchIncomeMax: 2,
@@ -133,6 +139,7 @@ export const TUNING = {
     reputationLeagueTitle: 6,
     reputationCupWin: 4,
     reputationSuperCupWin: 2,
+    reputationContinentalWin: 10,
     reputationPromotion: 3,
     /** Reputation a bigger club needs before it offers the manager a job. */
     offerReputationBase: 40,
