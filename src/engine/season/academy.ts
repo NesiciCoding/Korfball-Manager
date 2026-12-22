@@ -1,4 +1,5 @@
 import { clamp, SeededRng } from '../rng';
+import { youthAges, youthHandicap } from './pyramid/levels';
 import { getOverallRating } from '../match/tactics';
 import { generatePlayer } from '../generator/worldGen';
 import { scoutAccuracyBonus, staffRating } from './staff';
@@ -98,7 +99,7 @@ function hashText(text: string): number {
  * Better academy levels give a narrower potential range and slightly better players.
  */
 export function generateYouthProspects(
-  club: Pick<Club, 'id' | 'tier' | 'academyLevel' | 'staff'>,
+  club: Pick<Club, 'id' | 'tier' | 'academyLevel' | 'staff' | 'classId'>,
   worldSeed: number,
   season: number,
 ): YouthProspect[] {
@@ -112,6 +113,9 @@ export function generateYouthProspects(
   const error = Math.max(2, scoutingPotentialError(level) - scoutAccuracyBonus(club));
   const roles: readonly PlayerRole[] = ['shooter', 'rebounder', 'playmaker', 'allrounder'];
   const qualityTier = clamp(club.tier + Math.max(0, Math.floor((level - 1) / 2)), 1, 5);
+  // A youth team scouts players of its own age group.
+  const ages = club.classId ? youthAges(club.classId) : null;
+  const handicap = club.classId ? youthHandicap(club.classId) / 4.5 : 0;
   const prospects: YouthProspect[] = [];
   for (let i = 0; i < count; i++) {
     const gender: Gender = i % 2 === 0 ? 'F' : 'M';
@@ -121,9 +125,9 @@ export function generateYouthProspects(
       `${club.id}-scout-s${season}-${i + 1}`,
       gender,
       role,
-      qualityTier,
+      qualityTier - handicap,
       false,
-      [16, 19],
+      ages ?? [16, 19],
     );
     const potentialMin = clamp(player.potential - error, 40, 99);
     const potentialMax = clamp(player.potential + error, 40, 99);

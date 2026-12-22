@@ -1,4 +1,5 @@
 /** Builds the pyramid and plays one indoor season: poules, play-offs and movement. */
+import { youthHandicap } from './levels';
 import { SeededRng } from '../../rng';
 import { rankPoule, type PouleMatch, type PouleRow } from './ranking';
 import { classSize, PYRAMID, type ClassId } from './structure';
@@ -126,8 +127,10 @@ export function createPyramid(
   ]);
 
   for (const [category, total] of Object.entries(POOL) as Array<['u19' | 'u17' | 'u15', number]>) {
-    const first = clubs.slice(0, Math.min(total, clubs.length)).map((c) => add(c, category, 1, 0));
-    const second = clubs.slice(0, total - first.length).map((c) => add(c, category, 2, 8));
+    // Youth teams are weaker than the senior teams of their club.
+    const gap = youthHandicap(`${category}-hk` as ClassId);
+    const first = clubs.slice(0, Math.min(total, clubs.length)).map((c) => add(c, category, 1, gap));
+    const second = clubs.slice(0, total - first.length).map((c) => add(c, category, 2, gap + 8));
     fillLadder(category, ordered([...first, ...second]));
   }
 

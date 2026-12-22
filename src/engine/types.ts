@@ -722,6 +722,8 @@ export interface LeagueWorld {
   competitions: Competition[];
   /** Every team of the indoor pyramid. Only the teams in `clubs` have a squad. */
   pyramid: PyramidWorld;
+  /** Full squads of the other teams of the managed team's club. */
+  affiliates?: Club[];
 }
 
 export interface PyramidWorld {

@@ -95,7 +95,8 @@ async function runSoak(seed: number, totalSeasons = 10) {
       applySeasonPrizeMoney(world, computeStandings(ids, comp.schedule.fixtures), comp.division);
     }
 
-    const beforeIds = new Set(world.clubs.flatMap((c) => c.roster.map((p) => p.id)));
+    // Includes the club's youth and reserve squads, whose players can move up.
+    const beforeIds = new Set([...world.clubs, ...(world.affiliates ?? [])].flatMap((c) => c.roster.map((p) => p.id)));
     for (const club of world.clubs) {
       for (const p of club.roster) if (p.age >= TUNING.growth.retireAge) retiredEver.add(p.id);
     }

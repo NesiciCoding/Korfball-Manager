@@ -1,6 +1,4 @@
 /** End of the season on the pyramid: results for every class and the group of next season. */
-import { SeededRng } from '../rng';
-import { LEAGUE_DEFAULTS } from '../constants';
 import {
   byTeamId,
   classOfTeam,
@@ -10,8 +8,8 @@ import {
   teamName,
   toPyramidState,
 } from '../generator/pyramidWorld';
-import { generatePlayer } from '../generator/worldGen';
-import type { Club, Gender, LeagueWorld, Player } from '../types';
+import type { Club, LeagueWorld } from '../types';
+import { familyBoost, familyTeams, refillSquad, squadLevel } from './clubFamily';
 import { getLeagueCompetitions, getPlayoffsCompetition } from './competitions';
 import { economyLevel, youthAges } from './pyramid/levels';
 import { rankPoule, type PouleRow } from './pyramid/ranking';
@@ -29,7 +27,7 @@ export function pyramidSeed(world: Pick<LeagueWorld, 'seed' | 'seasonNumber'>): 
  */
 export function concludeSeason(world: LeagueWorld): PyramidSeasonResult {
   const state = toPyramidState(world.pyramid);
-  for (const club of world.clubs) {
+  for (const club of [...world.clubs, ...(world.affiliates ?? [])]) {
     const team = state.teams.get(club.id);
     if (team) team.strength = squadStrength(club);
   }
@@ -75,32 +73,6 @@ export function ensurePlace(state: PyramidState, teamId: string): void {
   if (spot) poules[spot.poule]![spot.at] = teamId;
 }
 
-/** Players over the age limit leave a youth team, and new young players fill the squad. */
-function renewYouthSquad(club: Club, ages: [number, number], season: number, seed: number): Player[] {
-  const rng = new SeededRng((seed ^ Math.imul(season, 0x2c1b3c6d)) >>> 0);
-  for (const ch of club.id) rng.int(0, ch.charCodeAt(0));
-  const roster = club.roster.filter((p) => p.age <= ages[1]);
-  const roles = ['shooter', 'rebounder', 'playmaker', 'allrounder'] as const;
-  for (const gender of ['F', 'M'] as Gender[]) {
-    const have = roster.filter((p) => p.gender === gender).length;
-    for (let i = have; i < LEAGUE_DEFAULTS.SQUAD_MIN_PER_GENDER; i++) {
-      const player = generatePlayer(
-        rng,
-        `${club.id}-intake-s${season}-${gender.toLowerCase()}${i + 1}`,
-        gender,
-        roles[i % roles.length]!,
-        club.tier,
-        false,
-        [ages[0], ages[0]],
-        club.culture,
-      );
-      player.contractEnd = season + 10;
-      roster.push(player);
-    }
-  }
-  return roster;
-}
-
 /**
  * The squads of next season around the managed team. Teams the game already
  * knows keep their (developed) squad; new opponents get a fresh one.
@@ -110,23 +82,29 @@ export function regroupClubs(
   state: PyramidState,
   managedTeamId: string,
   seed: number,
+  managed?: Club,
 ) {
   const season = state.season;
   const known = new Map(developed.map((c) => [c.id, c]));
   const group = managedGroup(state, managedTeamId);
+  const family = new Set(familyTeams({ teams: [...state.teams.values()] }, managedTeamId).map((t) => t.id));
   const clubs = group.flatMap((poule) =>
     poule.teamIds.map((id): Club => {
       const team = state.teams.get(id)!;
       const club = known.get(id);
       if (!club) return createTeamClub(team, poule.classId, seed, season);
       const ages = youthAges(poule.classId);
-      return {
+      const placed: Club = {
         ...club,
         name: teamName(team),
         classId: poule.classId,
         division: economyLevel(poule.classId),
-        roster: ages ? renewYouthSquad(club, ages, season, seed) : club.roster,
       };
+      if (!ages) return placed;
+      // Over-age players leave, and new youngsters fill the squad.
+      const level = squadLevel(team.strength) + (family.has(id) ? familyBoost(managed) : 0);
+      const young = { ...placed, roster: placed.roster.filter((p) => p.age <= ages[1]) };
+      return { ...placed, roster: refillSquad(young, ages, level, season, seed) };
     }),
   );
   clubs.sort(byTeamId);

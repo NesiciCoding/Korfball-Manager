@@ -52,3 +52,10 @@ export function levelName(division: number): string {
   const names = ['Korfbal League', 'Korfbal League 2', 'Hoofdklasse', 'Overgangsklasse', '1e klasse', '2e klasse', '3e klasse'];
   return names[division - 1] ?? 'Reserve and youth';
 }
+
+/** How many rating points a youth squad is below the senior teams of the same club. */
+export function youthHandicap(classId: ClassId): number {
+  const ages = youthAges(classId);
+  if (!ages) return 0;
+  return ages[1] <= 14 ? 18 : ages[1] <= 16 ? 12 : 6;
+}

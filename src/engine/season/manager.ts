@@ -133,7 +133,6 @@ export function generateJobOffers(
 ): JobOffer[] {
   const m = TUNING.manager;
   const current = rankOfTeam(world, currentTeamId);
-  const currentClub = world.pyramid.teams.find((t) => t.id === currentTeamId)?.clubId;
   const eligible = PYRAMID.filter((c) => {
     const rank = CAREER_RANK[c.id];
     if (options.sacked) return rank === Math.max(1, current - 1) || rank === Math.max(1, current - 2);
@@ -147,7 +146,7 @@ export function generateJobOffers(
   const teams = new Map(world.pyramid.teams.map((t) => [t.id, t]));
   const offers: JobOffer[] = [];
   for (const c of rng.shuffle([...eligible]).slice(0, m.maxJobOffers)) {
-    const ids = world.pyramid.poules[c.id].flat().filter((id) => teams.get(id)!.clubId !== currentClub);
+    const ids = world.pyramid.poules[c.id].flat().filter((id) => id !== currentTeamId);
     const team = teams.get(rng.pick(ids))!;
     offers.push({
       clubId: team.id,

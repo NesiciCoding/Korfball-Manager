@@ -16,6 +16,7 @@ export * from './season/superCup';
 export * from './season/playoffsCompetition';
 export * from './season/pyramid';
 export * from './season/seasonEnd';
+export * from './season/clubFamily';
 export * from './generator/pyramidWorld';
 export * from './season/news';
 export * from './season/history';

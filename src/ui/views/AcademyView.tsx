@@ -13,6 +13,7 @@ import {
   youthMatchEligiblePlayers,
 } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
+import { ClubTeams } from '../components/ClubTeams';
 
 export function AcademyView() {
   const activeSave = useGameStore((s) => s.activeSave);
@@ -179,6 +180,8 @@ export function AcademyView() {
           )}
         </section>
       </div>
+
+      <ClubTeams />
 
       {/* Scouting */}
       <section

@@ -41,6 +41,7 @@ import {
   leaderWageMultiplier,
   mentorDevelopmentMultiplier,
 } from '../traits';
+import { buildAffiliates, promoteGraduates, settleAffiliates } from './clubFamily';
 import { concludeSeason, ensurePlace, regroupClubs } from './seasonEnd';
 import { economyLevel, youthAges } from './pyramid/levels';
 import {
@@ -1148,6 +1149,8 @@ export interface NextSeasonResult {
   world: LeagueWorld;
   /** Free agents still on the market for the new season, after AI clubs signed. */
   transferMarket: TransferListing[];
+  /** Youth players of the club who moved up into the managed squad. */
+  graduates: Player[];
 }
 
 /**
@@ -1325,9 +1328,29 @@ export function advanceWorldToNextSeason(
     }
     return rebuilt;
   });
+  // The other teams of the club develop too; veterans stop.
+  const affiliates: Club[] = (world.affiliates ?? []).map((club) => ({
+    ...club,
+    roster: club.roster
+      .map((p) => developForNewSeason(p, p.trainingFocus ?? club.trainingFocus ?? 'balanced', rng))
+      .filter((p) => p.age < g.retireAge),
+  }));
+  // Players who are too old for their youth team move up within the club.
+  const oldTeamId = options.excludeClubId ?? managedTeamId;
+  const graduates = promoteGraduates(world.pyramid, oldTeamId, [...clubs, ...affiliates], oldTeamId, nextSeason);
+  const managedBefore = clubs.find((c) => c.id === oldTeamId);
   // Squads of next season: the teams the managed team meets.
-  const regrouped = regroupClubs(clubs, nextState, managedTeamId, world.seed);
+  const known = [...clubs, ...affiliates];
+  const regrouped = regroupClubs(known, nextState, managedTeamId, world.seed, managedBefore);
   const nextClubs = regrouped.clubs;
+  const nextPyramid = toPyramidWorld(nextState);
+  const nextAffiliates = settleAffiliates(
+    buildAffiliates(nextPyramid, managedTeamId, nextClubs, known, world.seed, nextSeason),
+    nextPyramid,
+    managedBefore,
+    nextSeason,
+    world.seed,
+  );
   const youthGroup = youthAges(regrouped.group[0]!.classId) !== null;
 
   // New season free agent market. AI clubs sign players from it first; the
@@ -1337,7 +1360,8 @@ export function advanceWorldToNextSeason(
     ...world,
     seasonNumber: nextSeason,
     clubs: nextClubs,
-    pyramid: toPyramidWorld(nextState),
+    affiliates: nextAffiliates,
+    pyramid: nextPyramid,
   };
   const marketRng = new SeededRng((world.seed ^ (nextSeason * 104729)) >>> 0);
   // Released players join the new season market for the manager (and AI clubs).
@@ -1390,6 +1414,7 @@ export function advanceWorldToNextSeason(
   return {
     world: { ...nextWorld, internationalClubs, competitions },
     transferMarket,
+    graduates,
   };
 }
 

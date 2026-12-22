@@ -21,6 +21,8 @@ import {
   advancePlayoffs,
   advanceWorldToNextSeason,
   concludeSeason,
+  callUp,
+  callUpBlock,
   classOfTeam,
   getPlayoffsCompetition,
   leagueChampion,
@@ -401,6 +403,8 @@ interface GameStoreState {
   /** Scouts a new group of youth prospects for the season. */
   scoutYouthProspects: () => Promise<{ ok: boolean; message: string }>;
   /** Signs one scouted youth prospect into the first-team squad. */
+  /** Moves a player from a junior or reserve team of the club into the squad. */
+  callUpPlayer: (playerId: string) => Promise<{ ok: boolean; message: string }>;
   signYouthProspect: (prospectId: string) => Promise<{ ok: boolean; message: string }>;
   /** Plays a youth match for the U23 players without using a first-team round. */
   playYouthMatch: () => Promise<{ ok: boolean; message: string }>;
@@ -1040,6 +1044,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     };
     await putSaveGame(updatedSave);
     const message = `Scouting report ready: ${prospects.length} young prospects for €${cost}k.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  callUpPlayer: async (playerId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const block = callUpBlock(save.world, save.managedClubId, playerId);
+    if (block) return { ok: false, message: block };
+    const world = callUp(save.world, save.managedClubId, playerId);
+    const player = world.clubs.find((c) => c.id === save.managedClubId)!.roster.find((p) => p.id === playerId)!;
+    const updatedSave: SaveGameData = { ...save, world, updatedAt: new Date().toISOString() };
+    await putSaveGame(updatedSave);
+    const message = `${player.firstName} ${player.lastName} joins your squad.`;
     set({ activeSave: updatedSave, statusMessage: message });
     return { ok: true, message };
   },
@@ -1699,7 +1717,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     // left over is for the manager.
     const managedId = save.pendingTeamId ?? save.managedClubId;
     const movedTeam = managedId !== save.managedClubId;
-    const { world: rolledWorld, transferMarket: market } = advanceWorldToNextSeason(loanResult.world, rng, {
+    const { world: rolledWorld, transferMarket: market, graduates } = advanceWorldToNextSeason(loanResult.world, rng, {
       excludeClubId: save.managedClubId,
       nextTeamId: managedId,
     });
@@ -1775,6 +1793,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ? ` ${expiringBeforeRollover} contract${expiringBeforeRollover === 1 ? '' : 's'} expired.`
           : ''
       }${intakeCount > 0 ? ` Youth intake: ${intakeCount} new ${intakeCount === 1 ? 'player' : 'players'}.` : ''}${
+        !movedTeam && graduates.length > 0
+          ? ` Up from the youth: ${graduates.map((p) => `${p.firstName} ${p.lastName}`).join(', ')}.`
+          : ''
+      }${
         loanResult.penalties.length > 0
           ? ` Loan promise missed: -€${loanResult.penalties.reduce((s, p) => s + p.amount, 0)}k.`
           : loanResult.returned.length > 0

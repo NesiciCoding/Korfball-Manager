@@ -6,13 +6,14 @@ import { clamp, SeededRng } from '../rng';
 import { TUNING } from '../tuning';
 import { getOverallRating } from '../match/tactics';
 import { buildDefaultTactics } from '../season/aiManager';
+import { buildAffiliates } from '../season/clubFamily';
 import { generateCup } from '../season/cup';
 import { generateContinentalCup, selectContinentalParticipants } from '../season/continentalCup';
 import { assignRivalries } from '../season/rivalries';
 import { generateDoubleRoundRobin } from '../season/scheduler';
 import { divisionCompetitionId } from '../season/competitions';
 import { clubTemplate, TEMPLATE_CLUBS } from '../season/pyramid/identity';
-import { economyLevel, youthAges } from '../season/pyramid/levels';
+import { economyLevel, youthAges, youthHandicap } from '../season/pyramid/levels';
 import { playedTogether, tiesFor } from '../season/pyramid/playoffs';
 import { createPyramid, type PyramidState } from '../season/pyramid/season';
 import { classDef, classSize, PYRAMID, type ClassId } from '../season/pyramid/structure';
@@ -90,7 +91,8 @@ export function createTeamClub(team: PyramidTeam, classId: ClassId, seed: number
     // Youth players stay until they are too old for the class.
     player.contractEnd = ages ? season + 10 : season - 1 + TUNING.contracts.initialMinYears + (idx % span);
   });
-  const tier = clamp(Math.round(level), 1, 5);
+  // The tier says how strong the team is for its age group.
+  const tier = clamp(Math.round(level + youthHandicap(classId) / 4.5), 1, 5);
   return {
     id: team.id,
     name: teamName(team),
@@ -166,6 +168,7 @@ export function generateLeagueWorld(seed = 20261220, managedTeamId = 'club-1'): 
     seasonNumber: 1,
     seed,
     clubs,
+    affiliates: buildAffiliates(pyramid, managedTeamId, clubs, [], seed, 1),
     internationalClubs: generateInternationalClubs(seed),
     competitions,
     pyramid,
