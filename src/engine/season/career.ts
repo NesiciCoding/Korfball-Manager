@@ -320,7 +320,13 @@ export function homeCrowd(
 ): number {
   const venue = venueEffects(club);
   const moodFactor = club.fans ? 1 + (club.fans.mood - 55) / 500 : 1;
-  const demand = expectedAttendance(club, options) * ticketDemandFactor(club) * venue.demand * moodFactor;
+  // A comfortable hall takes some of the sting out of expensive tickets.
+  let price = ticketDemandFactor(club);
+  if (price < 1) {
+    const comfort = Math.min(1, Math.max(0, (venue.demand - 1) / TUNING.venue.caps.demand));
+    price = 1 - (1 - price) * (1 - comfort * TUNING.venue.comfortPriceRelief);
+  }
+  const demand = expectedAttendance(club, options) * price * venue.demand * moodFactor;
   return Math.min(venue.capacity, Math.round(demand));
 }
 

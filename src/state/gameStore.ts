@@ -37,6 +37,7 @@ import {
   evaluateBoardPromises,
   evaluateSponsorDeals,
   PREPARATION_OPTIONS,
+  academyFieldBlock,
   giveAiPlays,
   READY_PLAYS,
   roundConditions,
@@ -951,7 +952,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const valid = validateTeamTactics(club.roster, club.defaultTactics);
     if (!valid.valid) return { ok: false, message: 'Fix your line-up on the Tactics screen first.' };
     const seed = (world.seed ^ (world.seasonNumber * 92821) ^ ((calendar.friendlies.length + 1) * 68917)) >>> 0;
-    const result = simulateMatch(club, opponent, { seed, allowDraw: true });
+    const result = simulateMatch(club, opponent, { seed, allowDraw: true, weather: currentWeather(world) });
     const injured = applyFriendly(club, result, new SeededRng(seed ^ 0xf81e), currentWeather(world));
     const message = `Friendly: ${club.name} ${result.homeGoals}–${result.awayGoals} ${opponent.name}.${
       injured.length ? ` Injured: ${injured.join(', ')}.` : ''
@@ -1002,6 +1003,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return { ok: false, message: `Not enough budget. Need €${cost}k, have €${budget}k.` };
     }
     const nextLevel = academyLevel(club) + 1;
+    const fieldBlock = academyFieldBlock(club, nextLevel);
+    if (fieldBlock) return { ok: false, message: fieldBlock };
     const updatedSave: SaveGameData = {
       ...save,
       world: {

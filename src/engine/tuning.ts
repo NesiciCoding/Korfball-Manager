@@ -113,6 +113,22 @@ export const TUNING = {
     tenureUpkeep: { rental: 0, lease: 0.4, owned: 0.3 },
     ownedFieldUpkeep: 0.15,
     fieldPrice: 45,
+    /** Buying into a shared ground; counts towards the price of an own field later. */
+    sharedFieldPrice: 18,
+    sharedFieldUpkeep: 0.08,
+    /** Highest tier of own-field parts on a shared ground. */
+    sharedFieldTier: 1,
+    /** Share of demand lost by a run-down hall. */
+    runDownDemand: 0.08,
+    /** Home advantage from a full hall, lost by an empty one. */
+    atmosphere: 0.006,
+    atmosphereNeutralFill: 0.7,
+    /** Shot chance per tier for both teams, and what a run-down hall costs. */
+    courtShooting: { lights: 0.003, floor: 0.002, worn: 0.02 },
+    /** Share of the price penalty a fully comfortable hall takes away. */
+    comfortPriceRelief: 0.5,
+    /** Field wear taken away per tier of storage. */
+    storageCare: 0.25,
     leaseFee: 25,
     ownHall: { price: 320, grantShare: 0.2, downPayment: 100, loanRounds: 90 },
     /** Order: top division, National Cup, Continental Cup. */
@@ -168,6 +184,10 @@ export const TUNING = {
     /** A retiring player needs this many matches or goals to become a legend. */
     legendMatches: 60,
     legendGoals: 120,
+  },
+  outdoor: {
+    rain: { shooting: 0.9, interception: 1.2, stamina: 1.15 },
+    cold: { shooting: 0.95, interception: 1.1, stamina: 1.05 },
   },
   playbook: {
     startFamiliarity: 40,

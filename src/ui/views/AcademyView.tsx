@@ -5,6 +5,7 @@ import {
   academyQualityBoost,
   academySeasonCost,
   academyUpgradeCost,
+  academyFieldBlock,
   defaultBudgetForTier,
   getOverallRating,
   scoutingPotentialError,
@@ -29,6 +30,7 @@ export function AcademyView() {
   const level = academyLevel(club);
   const budget = club.budget ?? defaultBudgetForTier(club.tier);
   const upgradeCost = academyUpgradeCost(club);
+  const fieldBlock = upgradeCost === null ? undefined : academyFieldBlock(club, level + 1);
   const prospects = activeSave.youthProspects ?? [];
   const scoutedThisSeason = activeSave.youthScoutSeason === season;
   const eligible = youthMatchEligiblePlayers(club);
@@ -121,7 +123,7 @@ export function AcademyView() {
           </p>
           <button
             type="button"
-            disabled={upgradeCost === null || budget < upgradeCost}
+            disabled={upgradeCost === null || budget < upgradeCost || Boolean(fieldBlock)}
             onClick={() => void run(upgradeAcademy)}
             className="mt-2 rounded border px-2.5 py-1 text-[11px] font-bold disabled:opacity-40"
             style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-surface)' }}
@@ -129,6 +131,11 @@ export function AcademyView() {
           >
             {upgradeCost === null ? 'Max level' : `Upgrade to level ${level + 1} for €${upgradeCost}k`}
           </button>
+          {fieldBlock && (
+            <p className="mt-1 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+              {fieldBlock}
+            </p>
+          )}
         </section>
 
         {/* Youth match */}

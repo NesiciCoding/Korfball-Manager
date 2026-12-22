@@ -40,6 +40,9 @@ export function supportRooms(hallHalfWidth: number, tier: (id: VenuePartId) => n
       ...(tier('recovery') > 1 ? [{ x: 7, z: 5, w: 4, d: 3, h: 0.6, color: '#1d4ed8' }] : []),
     ]),
     room('gym', -hallHalfWidth + 16, 12, '#fb923c', items(tier('gym') * 3, '#1f2937', 2.4, 1.4, 1.1)),
+    room('changingRooms', 21, hallHalfWidth - 21.2, '#a78bfa', [
+      ...items(tier('changingRooms'), '#f8fafc', 1, 0.8, 0.6),
+    ]),
     room('hospitality', 4, 16, '#14b8a6', items(tier('hospitality') * 3, '#fde68a', 1.8, 1.8, 0.9)),
   ];
 }

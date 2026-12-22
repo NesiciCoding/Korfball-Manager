@@ -120,7 +120,7 @@ export function VenueView() {
       capacity: venueEffects(club).capacity,
       attendance: homeCrowd(club),
       tiers: venueOf(club).parts,
-      fieldOwned: venueOf(club).fieldTenure === 'owned',
+      fieldOwned: venueOf(club).fieldTenure !== 'rental',
       primaryColor: club.identity.primaryColor,
       weather,
       night: light === 'night',
@@ -136,7 +136,9 @@ export function VenueView() {
   const fans = fansOf(club);
   const condition = area === 'field' ? venue.fieldCondition : venue.hallCondition;
   const tenureLabel =
-    area === 'field' ? (venue.fieldTenure === 'owned' ? 'Club-owned field' : 'Municipal field') : TENURE_LABELS[venue.hallTenure];
+    area === 'field'
+      ? { rental: 'Municipal field', shared: 'Shared ground', owned: 'Club-owned field' }[venue.fieldTenure]
+      : TENURE_LABELS[venue.hallTenure];
   const stars = Object.values(venue.parts).reduce((sum, t) => sum + (t ?? 0), 0) + level - 1;
   const maxStars = VENUE_PARTS.reduce((sum, p) => sum + p.maxTier, 0) + 4;
 
@@ -169,6 +171,7 @@ export function VenueView() {
 
   const path: Array<{ label: string; done: boolean; action?: VenueActionId; note: string }> = [
     { label: 'Municipal rental', done: true, note: `Hall level up to ${HALL_LEVEL_CAP.rental}.` },
+    { label: 'Shared ground', done: venue.fieldTenure !== 'rental', action: { kind: 'shareField' }, note: 'Cheaper than your own field: first tier of surface, drainage, floodlights and stand, and room for the academy.' },
     { label: 'Own field', done: venue.fieldTenure === 'owned', action: { kind: 'field' }, note: 'Unlocks surface, drainage, floodlights and a stand.' },
     { label: 'Club-managed lease', done: venue.hallTenure !== 'rental', action: { kind: 'lease' }, note: `Stands, roof, hospitality and hall level ${HALL_LEVEL_CAP.lease}.` },
     {
