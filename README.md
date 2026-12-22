@@ -14,7 +14,7 @@ The match engine simulates indoor korfball on an official 40 × 20 m court with 
 - **Club economy.** Home match and gate income, attendance based on club tier and facility level, sponsor income, prize money, board bonuses, and player wages that scale with the division.
 - **Board and career.** The board sets a league target and a cup target every season. Results change the board confidence. Low confidence gives a warning. Zero confidence means a sacking, after which you can take a job at another club. The manager has a reputation score that grows with wins, targets met and trophies. Bigger clubs offer the manager a job at the end of a season, and the Dashboard shows the manager career record (seasons, titles, cups, win rate).
 - **Facilities and youth intake.** Upgrade the club facility for more fans, more home income, and more and better young players each season.
-- **News and history.** A league news digest, a round review after each round, season awards, honours and records (roll of honour, club honours, all-time top scorers) and past-season tables.
+- **News and history.** A league news digest, a round review after each round, season awards, honours and records (roll of honour, club honours, all-time top scorers) and past-season tables. The History page shows the club season-by-season record (position, points, top scorer, target result) and a manager career trophy case.
 - **Saves.** The game saves to IndexedDB, keeps multiple save slots, exports and imports JSON backups, and migrates older saves to the current format (v10).
 - **Themes.** Three visual themes (Warm Indoor Arena, Sleek Tactical Dark Room, Crisp Editorial Daylight), table density options and a gender symbol option.
 
@@ -61,7 +61,7 @@ src/
 
 ## Tests
 
-`npm run test` runs 60 tests in 12 files. The suites cover:
+`npm run test` runs 63 tests in 13 files. The suites cover:
 
 - rules and the match engine balance
 - the fixture scheduler and the cup
@@ -70,6 +70,7 @@ src/
 - individual training plans: personal player focus overriding the club focus, youth growth and rollover
 - player morale: playing time, wins and losses, losing runs, bench time for good players, low-morale form and renewal effects
 - manager career: reputation growth, job offers from bigger clubs, accepting or staying, and the manager match record
+- club history and trophy case: per-club season records, manager trophies and the saved season history fields
 - season-end store flows: the promotion play-off history patch, a sacking and a new job, and the youth intake news
 - a five-season economy health check for both divisions, with two seeds by default
 - a ten-season player quality soak test: average rating per division, retirements, youth intake and AI squad sizes

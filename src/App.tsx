@@ -3,6 +3,7 @@ import { useGameStore, type NavTab } from './state/gameStore';
 import { AppShell } from './ui/layout/AppShell';
 import { DashboardView } from './ui/views/DashboardView';
 import { HelpView } from './ui/views/HelpView';
+import { HistoryView } from './ui/views/HistoryView';
 import { LeagueView } from './ui/views/LeagueView';
 import { MatchDayView } from './ui/views/MatchDayView';
 import { NewCareerView } from './ui/views/NewCareerView';
@@ -19,6 +20,7 @@ const VIEWS: Record<NavTab, () => ReactNode> = {
   match: () => <MatchDayView />,
   transfers: () => <TransfersView />,
   league: () => <LeagueView />,
+  history: () => <HistoryView />,
   help: () => <HelpView />,
   settings: () => <SettingsView />,
 };
