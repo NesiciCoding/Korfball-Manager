@@ -91,6 +91,8 @@ export interface Player {
   trainingFocus?: TrainingFocus;
   /** Personality traits (one or two per player). */
   traits?: PlayerTrait[];
+  /** Sell-on clauses from earlier sales: old clubs get a cut of the next fee. */
+  sellOnClauses?: SellOnClause[];
 }
 
 export interface YouthProspect {
@@ -99,6 +101,62 @@ export interface YouthProspect {
   potentialMin: number;
   /** High end of the scouted potential range. */
   potentialMax: number;
+}
+
+export interface SellOnClause {
+  /** Club that receives a percentage of the next sale. */
+  clubId: string;
+  /** Percentage of the transfer fee (0-50). */
+  percent: number;
+}
+
+export type TransferWindowId = 'preseason' | 'midseason' | 'closed';
+
+export interface TransferWindowState {
+  id: TransferWindowId;
+  label: string;
+  open: boolean;
+  description: string;
+  closesAfterRound?: number;
+}
+
+export interface TransferNegotiation {
+  id: string;
+  playerId: string;
+  playerName: string;
+  fromClubId: string;
+  toClubId: string;
+  offerFee: number;
+  counterFee?: number;
+  status: 'pending' | 'countered' | 'accepted' | 'declined';
+  seasonNumber: number;
+  round: number;
+  message: string;
+}
+
+export interface LoanDeal {
+  id: string;
+  playerId: string;
+  playerName: string;
+  ownerClubId: string;
+  borrowerClubId: string;
+  seasonNumber: number;
+  /** Percentage of the player wage paid by the borrower. */
+  wageSharePct: number;
+  /** Minimum match minutes promised by the borrower. */
+  minMinutes: number;
+  /** Minutes played for the borrower so far. */
+  minutesPlayed: number;
+  /** Wage before the loan, restored when the player returns. */
+  originalWage?: number;
+}
+
+export interface AiTransferRecord {
+  playerId: string;
+  playerName: string;
+  fromClubId: string;
+  toClubId: string;
+  fee: number;
 }
 
 export interface ClubIdentity {

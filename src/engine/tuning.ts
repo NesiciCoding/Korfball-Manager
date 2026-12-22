@@ -158,6 +158,32 @@ export const TUNING = {
     seasonAgeFactorVeteran: 0.45,
     retireAge: 36,
   },
+  transfers: {
+    /** Pre-season window is open through this round. */
+    preseasonThroughRound: 2,
+    /** Number of rounds the mid-season window stays open. */
+    midseasonWindowRounds: 2,
+    /** AI ask price multiplier on player value. */
+    askMultiplier: 1.25,
+    /** Offers below this fraction of the ask price are declined instead of countered. */
+    counterMinFractionOfAsk: 0.75,
+    /** Sell-on percentage for the old club on a later sale. */
+    sellOnPercent: 10,
+    /** Number of AI-to-AI transfers per window. */
+    aiTransfersPerWindow: 3,
+    /** Budget AI clubs keep free before they buy. */
+    aiBuyerBudgetBuffer: 40,
+    /** Loan wage share options (percent paid by the borrower). */
+    loanWageShareOptions: [50, 75, 100],
+    loanMinWageShare: 50,
+    loanMaxMinutes: 1200,
+    /** Default minimum minutes promise for a new loan. */
+    loanMinMinutes: 240,
+    /** Compensation paid by the borrower when the minutes promise is missed. */
+    loanBreachPenalty: 5,
+    /** Maximum incoming loans at one club per season. */
+    maxIncomingLoans: 2,
+  },
   academy: {
     maxLevel: 5,
     /** Season cost per level above 1 (thousands of euros). */

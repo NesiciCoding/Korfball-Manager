@@ -4,10 +4,13 @@ import {
   contractEndOf,
   defaultBudgetForTier,
   getOverallRating,
+  getTransferWindow,
   isContractExpired,
   playerValue,
   playerWage,
   renewalWageDemand,
+  TUNING,
+  transferAskPrice,
 } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
 import { GenderBadge, RatingPill, RoleTag } from '../components/Badges';
@@ -19,7 +22,12 @@ export function TransfersView() {
   const signFreeAgent = useGameStore((s) => s.signFreeAgent);
   const sellPlayer = useGameStore((s) => s.sellPlayer);
   const renewPlayerContract = useGameStore((s) => s.renewPlayerContract);
+  const makeTransferOffer = useGameStore((s) => s.makeTransferOffer);
+  const acceptTransferCounter = useGameStore((s) => s.acceptTransferCounter);
+  const loanInPlayer = useGameStore((s) => s.loanInPlayer);
+  const loanOutPlayer = useGameStore((s) => s.loanOutPlayer);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [offerInputs, setOfferInputs] = useState<Record<string, string>>({});
 
   const club = getManagedClub();
   if (!club || !activeSave) return null;
@@ -45,6 +53,26 @@ export function TransfersView() {
   };
 
   const seasonNumber = activeSave.world.seasonNumber;
+  const window = getTransferWindow(activeSave.world, activeSave.currentRound);
+  const negotiations = activeSave.transferNegotiations ?? [];
+  const loanDeals = activeSave.loanDeals ?? [];
+  const latestNegotiation = (playerId: string) =>
+    [...negotiations].reverse().find((n) => n.playerId === playerId);
+  const clubById = new Map(activeSave.world.clubs.map((c) => [c.id, c]));
+  const targets = activeSave.world.clubs
+    .filter((c) => c.id !== club.id)
+    .flatMap((c) =>
+      c.roster
+        .filter((p) => c.roster.filter((x) => x.gender === p.gender).length > 5)
+        .map((p) => ({ player: p, seller: c, ask: transferAskPrice(p) })),
+    )
+    .sort((a, b) => b.ask - a.ask || a.player.lastName.localeCompare(b.player.lastName))
+    .slice(0, 9);
+
+  const run = async (fn: () => Promise<{ ok: boolean; message: string }>) => {
+    const res = await fn();
+    setNotice({ ok: res.ok, text: res.message });
+  };
 
   return (
     <div className="space-y-3">
@@ -55,7 +83,7 @@ export function TransfersView() {
         <div>
           <h1 className="text-sm font-extrabold">Transfer Market & Squad Sales</h1>
           <p className="text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-            Sign free agents or sell players for funds. AI clubs can buy your players. Squad: {females}F + {males}M. Max 10 per gender.
+            Sign free agents, buy or loan players in the transfer window, and sell players for funds. AI clubs can buy your players. Squad: {females}F + {males}M. Max 10 per gender.
             {' '}Wages: <strong style={{ color: 'var(--km-text)' }}>€{clubWageBill(club)}k</strong> per round.
           </p>
         </div>
@@ -84,6 +112,160 @@ export function TransfersView() {
         >
           {notice.text}
         </div>
+      )}
+
+      <div
+        className="rounded-lg border p-2.5 text-xs"
+        style={{
+          backgroundColor: window.open ? 'rgba(34,197,94,0.08)' : 'var(--km-bg-elevated)',
+          borderColor: window.open ? 'var(--km-good)' : 'var(--km-border)',
+        }}
+      >
+        <strong style={{ color: window.open ? 'var(--km-good)' : 'var(--km-text-muted)' }}>
+          {window.label}
+        </strong>{' '}
+        <span style={{ color: 'var(--km-text-muted)' }}>· {window.description}</span>
+      </div>
+
+      {/* Negotiated transfers */}
+      <section
+        className="km-card rounded-lg border"
+        style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
+      >
+        <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+          Transfer Targets · Negotiate & Loan
+        </h2>
+        <p className="mt-1 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+          Make an offer for a player at another club. The club can accept, counter or decline. Loans run until the end
+          of the season with a wage share and a minimum playing time promise.
+        </p>
+        {!window.open ? (
+          <p className="mt-2 text-xs" style={{ color: 'var(--km-text-muted)' }}>
+            Negotiated transfers and loans are closed outside the transfer window. Free agents stay available.
+          </p>
+        ) : (
+          <div className="mt-2 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {targets.map(({ player, seller, ask }) => {
+              const neg = latestNegotiation(player.id);
+              const input = offerInputs[player.id] ?? String(ask);
+              return (
+                <div
+                  key={player.id}
+                  className="rounded border p-2 text-[11px]"
+                  style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <GenderBadge gender={player.gender} showSymbol={settings.showGenderSymbols} />
+                        <strong className="truncate">
+                          {player.firstName} {player.lastName}
+                        </strong>
+                        <RatingPill value={getOverallRating(player)} />
+                      </div>
+                      <div className="truncate" style={{ color: 'var(--km-text-muted)' }}>
+                        {seller.name} · Age {player.age} · Ask €{ask}k
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={1}
+                      value={input}
+                      onChange={(e) =>
+                        setOfferInputs((prev) => ({ ...prev, [player.id]: e.target.value }))
+                      }
+                      aria-label={`Offer fee for ${player.firstName} ${player.lastName}`}
+                      className="w-16 rounded border px-1.5 py-0.5 text-[11px]"
+                      style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)', color: 'var(--km-text)' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void run(() => makeTransferOffer(player.id, Number(input)))}
+                      className="rounded border px-2 py-0.5 text-[10px] font-bold"
+                      style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
+                    >
+                      Offer €{input || 0}k
+                    </button>
+                  </div>
+                  {neg && neg.status === 'countered' && neg.counterFee !== undefined && (
+                    <button
+                      type="button"
+                      onClick={() => void run(() => acceptTransferCounter(player.id))}
+                      className="mt-1 rounded border px-2 py-0.5 text-[10px] font-bold"
+                      style={{ borderColor: 'var(--km-good)', color: 'var(--km-good)', backgroundColor: 'var(--km-bg-elevated)' }}
+                    >
+                      Accept counter €{neg.counterFee}k
+                    </button>
+                  )}
+                  {neg && neg.status !== 'accepted' && (
+                    <div className="mt-1 text-[10px]" style={{ color: neg.status === 'declined' ? 'var(--km-bad)' : 'var(--km-text-muted)' }}>
+                      {neg.status === 'countered' ? `Countered at €${neg.counterFee}k` : 'Declined'}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void run(() =>
+                        loanInPlayer(
+                          player.id,
+                          TUNING.transfers.loanMinWageShare,
+                          TUNING.transfers.loanMinMinutes,
+                        ),
+                      )
+                    }
+                    className="mt-1 rounded border px-2 py-0.5 text-[10px] font-bold"
+                    style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
+                  >
+                    Loan in ({TUNING.transfers.loanMinWageShare}% wage · {TUNING.transfers.loanMinMinutes} min)
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {loanDeals.length > 0 && (
+        <section
+          className="km-card rounded-lg border"
+          style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
+        >
+          <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+            Loan Deals ({loanDeals.length})
+          </h2>
+          <div className="mt-2 space-y-1">
+            {loanDeals.map((loan) => {
+              const owner = clubById.get(loan.ownerClubId)?.name ?? loan.ownerClubId;
+              const borrower = clubById.get(loan.borrowerClubId)?.name ?? loan.borrowerClubId;
+              return (
+                <div
+                  key={loan.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border p-2 text-[11px]"
+                  style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+                >
+                  <span>
+                    <strong>{loan.playerName}</strong> · {owner} → {borrower} · {loan.wageSharePct}% wage ·{' '}
+                    {Math.round(loan.minutesPlayed)}/{loan.minMinutes} min
+                  </span>
+                  <span
+                    style={{
+                      color:
+                        loan.borrowerClubId === club.id && loan.minutesPlayed < loan.minMinutes
+                          ? 'var(--km-bad)'
+                          : 'var(--km-text-muted)',
+                    }}
+                  >
+                    {loan.borrowerClubId === club.id && loan.minutesPlayed < loan.minMinutes
+                      ? `Promise behind (penalty €${TUNING.transfers.loanBreachPenalty}k if missed)`
+                      : 'On track'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       <div className="grid gap-3 lg:grid-cols-2">
@@ -209,6 +391,24 @@ export function TransfersView() {
                         title={injured ? 'Injured players cannot be sold' : count <= 5 ? 'Minimum 5 per gender' : 'Sell player'}
                       >
                         Sell €{fee}k
+                      </button>
+                      <button
+                        type="button"
+                        disabled={count <= 5 || injured || !window.open}
+                        onClick={() =>
+                          void run(() =>
+                            loanOutPlayer(
+                              p.id,
+                              TUNING.transfers.loanMinWageShare,
+                              TUNING.transfers.loanMinMinutes,
+                            ),
+                          )
+                        }
+                        className="rounded border px-2 py-1 text-[10px] font-bold disabled:opacity-40"
+                        style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
+                        title={window.open ? 'Loan out for the rest of the season' : 'Transfer window is closed'}
+                      >
+                        Loan out
                       </button>
                     </div>
                   </div>

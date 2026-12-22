@@ -4,6 +4,18 @@ import {
   academyUpgradeCost,
   activeBoardPromiseCount,
   addPlayerToClub,
+  createLoanDeal,
+  evaluateIncomingLoan,
+  evaluateTransferOffer,
+  executeTransfer,
+  findAiLoanBorrower,
+  getTransferWindow,
+  loanWage,
+  playerWage,
+  resolveLoanReturns,
+  runAiTransferWindow,
+  splitSellOnProceeds,
+  tickLoanMinutes,
   advancePlayoffsToFinal,
   advanceWorldToNextSeason,
   applyBoardBonus,
@@ -87,6 +99,7 @@ import type {
   LeagueCompetition,
   LeagueWorld,
   MatchResult,
+  Player,
   PlayerAttributes,
   SeasonHistoryEntry,
   StandingRow,
@@ -323,6 +336,22 @@ interface GameStoreState {
   signYouthProspect: (prospectId: string) => Promise<{ ok: boolean; message: string }>;
   /** Plays a youth match for the U23 players without using a first-team round. */
   playYouthMatch: () => Promise<{ ok: boolean; message: string }>;
+  /** Makes a transfer offer for another club's player; the club can accept, counter or decline. */
+  makeTransferOffer: (playerId: string, fee: number) => Promise<{ ok: boolean; message: string }>;
+  /** Accepts an AI club's counter offer for a player. */
+  acceptTransferCounter: (playerId: string) => Promise<{ ok: boolean; message: string }>;
+  /** Takes another club's player on loan with a wage share and minutes promise. */
+  loanInPlayer: (
+    playerId: string,
+    wageSharePct: number,
+    minMinutes: number,
+  ) => Promise<{ ok: boolean; message: string }>;
+  /** Loans a managed player out to an AI club for the rest of the season. */
+  loanOutPlayer: (
+    playerId: string,
+    wageSharePct: number,
+    minMinutes: number,
+  ) => Promise<{ ok: boolean; message: string }>;
   /** Asks the board for funding; the board can accept, attach a condition or decline. */
   requestBoardSupport: (kind: BoardRequestKind) => Promise<{ ok: boolean; message: string }>;
   /** Makes a promise to the board or fans for the current season. */
@@ -446,6 +475,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       youthProspects: [],
       youthScoutSeason: undefined,
       youthLastMatchKey: undefined,
+      transferNegotiations: [],
+      loanDeals: [],
+      lastAiTransferKey: undefined,
     };
     await putSaveGame(save);
     const saveSlots = await listSaveSlots();
@@ -680,14 +712,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const budget = club.budget ?? defaultBudgetForTier(club.tier);
     const world = structuredClone(save.world);
     const seller = world.clubs.find((c) => c.id === club.id)!;
+    const { net: sellerNet, payouts } = splitSellOnProceeds(player, fee);
     seller.roster = nextRoster;
     seller.defaultTactics = nextTactics;
-    seller.budget = roundMoney(budget + fee);
+    seller.budget = roundMoney(budget + sellerNet);
+    for (const payout of payouts) {
+      const oldClub = world.clubs.find((c) => c.id === payout.clubId);
+      if (!oldClub || oldClub.id === seller.id) continue;
+      oldClub.budget = roundMoney(
+        (oldClub.budget ?? defaultBudgetForTier(oldClub.tier)) + payout.amount,
+      );
+    }
     // An AI club buys the player when one can afford the fee and has room.
     const buyer = findAiBuyer(world, player, fee, club.id);
     if (buyer) {
       buyer.budget = roundMoney((buyer.budget ?? defaultBudgetForTier(buyer.tier)) - fee);
       addPlayerToClub(buyer, player, save.world.seasonNumber + TUNING.contracts.renewalYears - 1);
+      const added = buyer.roster[buyer.roster.length - 1];
+      if (added) {
+        added.sellOnClauses = [{ clubId: club.id, percent: TUNING.transfers.sellOnPercent }];
+      }
     }
     const updatedSave: SaveGameData = {
       ...save,
@@ -881,6 +925,289 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return { ok: true, message };
   },
 
+  makeTransferOffer: async (playerId, feeInput) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const window = getTransferWindow(save.world, save.currentRound);
+    if (!window.open) {
+      const message = `${window.label}. ${window.description}`;
+      set({ statusMessage: message });
+      return { ok: false, message };
+    }
+    const fee = roundMoney(feeInput);
+    if (!Number.isFinite(fee) || fee <= 0) {
+      return { ok: false, message: 'Offer must be higher than zero.' };
+    }
+    let seller: Club | undefined;
+    let player: Player | undefined;
+    for (const c of save.world.clubs) {
+      if (c.id === club.id) continue;
+      const found = c.roster.find((p) => p.id === playerId);
+      if (found) {
+        seller = c;
+        player = found;
+        break;
+      }
+    }
+    if (!seller || !player) {
+      return { ok: false, message: 'That player is not at another club.' };
+    }
+    if (club.roster.filter((p) => p.gender === player!.gender).length >= MAX_SQUAD_PER_GENDER) {
+      return { ok: false, message: `Squad limit reached (max ${MAX_SQUAD_PER_GENDER} per gender).` };
+    }
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    if (budget < fee) {
+      return { ok: false, message: `Not enough budget. Need €${fee}k, have €${budget}k.` };
+    }
+    const decision = evaluateTransferOffer(player, seller, fee);
+    const season = save.world.seasonNumber;
+    const negotiation = {
+      id: `neg-${season}-${save.currentRound}-${playerId}`,
+      playerId,
+      playerName: `${player.firstName} ${player.lastName}`,
+      fromClubId: seller.id,
+      toClubId: club.id,
+      offerFee: fee,
+      counterFee: decision.counterFee,
+      status: decision.status,
+      seasonNumber: season,
+      round: save.currentRound,
+      message: decision.message,
+    } as const;
+    let nextWorld = save.world;
+    if (decision.status === 'accepted') {
+      const executed = executeTransfer(save.world, club.id, seller.id, playerId, fee, season);
+      if (!executed.ok) {
+        set({ statusMessage: executed.message });
+        return { ok: false, message: executed.message };
+      }
+      nextWorld = executed.world;
+    }
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: nextWorld,
+      transferNegotiations: [
+        ...(save.transferNegotiations ?? []).filter(
+          (n) => n.playerId !== playerId || n.toClubId !== club.id,
+        ),
+        { ...negotiation },
+      ],
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({ activeSave: updatedSave, statusMessage: decision.message });
+    return { ok: decision.status !== 'declined', message: decision.message };
+  },
+
+  acceptTransferCounter: async (playerId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const negotiation = [...(save.transferNegotiations ?? [])]
+      .reverse()
+      .find(
+        (n) =>
+          n.playerId === playerId && n.toClubId === club.id && n.status === 'countered',
+      );
+    if (!negotiation) {
+      return { ok: false, message: 'There is no counter offer for that player.' };
+    }
+    const fee = negotiation.counterFee ?? negotiation.offerFee;
+    const seller = save.world.clubs.find((c) => c.id === negotiation.fromClubId);
+    if (!seller || !seller.roster.some((p) => p.id === playerId)) {
+      return { ok: false, message: 'That player is no longer at the club.' };
+    }
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    if (budget < fee) {
+      return { ok: false, message: `Not enough budget. Need €${fee}k, have €${budget}k.` };
+    }
+    const window = getTransferWindow(save.world, save.currentRound);
+    if (!window.open) {
+      const message = `${window.label}. ${window.description}`;
+      set({ statusMessage: message });
+      return { ok: false, message };
+    }
+    const executed = executeTransfer(
+      save.world,
+      club.id,
+      seller.id,
+      playerId,
+      fee,
+      save.world.seasonNumber,
+    );
+    if (!executed.ok) {
+      set({ statusMessage: executed.message });
+      return { ok: false, message: executed.message };
+    }
+    const message = `Deal agreed: ${negotiation.playerName} joins for €${fee}k.`;
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: executed.world,
+      transferNegotiations: (save.transferNegotiations ?? []).map((n) =>
+        n.id === negotiation.id ? { ...n, status: 'accepted' as const, message } : n,
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  loanInPlayer: async (playerId, wageSharePct, minMinutes) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const window = getTransferWindow(save.world, save.currentRound);
+    if (!window.open) {
+      const message = `${window.label}. ${window.description}`;
+      set({ statusMessage: message });
+      return { ok: false, message };
+    }
+    let owner: Club | undefined;
+    let player: Player | undefined;
+    for (const c of save.world.clubs) {
+      if (c.id === club.id) continue;
+      const found = c.roster.find((p) => p.id === playerId);
+      if (found) {
+        owner = c;
+        player = found;
+        break;
+      }
+    }
+    if (!owner || !player) {
+      return { ok: false, message: 'That player is not at another club.' };
+    }
+    const season = save.world.seasonNumber;
+    if (club.roster.filter((p) => p.gender === player!.gender).length >= MAX_SQUAD_PER_GENDER) {
+      return { ok: false, message: `Squad limit reached (max ${MAX_SQUAD_PER_GENDER} per gender).` };
+    }
+    const incomingLoans = (save.loanDeals ?? []).filter(
+      (l) => l.borrowerClubId === club.id && l.seasonNumber === season,
+    ).length;
+    if (incomingLoans >= TUNING.transfers.maxIncomingLoans) {
+      return {
+        ok: false,
+        message: `At most ${TUNING.transfers.maxIncomingLoans} incoming loans per season.`,
+      };
+    }
+    const decision = evaluateIncomingLoan(player, owner, wageSharePct, minMinutes);
+    if (!decision.accepted) {
+      set({ statusMessage: decision.message });
+      return { ok: false, message: decision.message };
+    }
+    const baseWage = player.wage ?? playerWage(player, owner.division);
+    const loanedPlayer: Player = {
+      ...structuredClone(player),
+      wage: loanWage(baseWage, wageSharePct),
+    };
+    const nextRoster = [...club.roster, loanedPlayer];
+    let nextTactics = club.defaultTactics;
+    try {
+      nextTactics = buildDefaultTactics(nextRoster);
+    } catch {
+      return { ok: false, message: 'Could not build valid tactics for the new squad.' };
+    }
+    const nextWorld = structuredClone(save.world);
+    const nextClub = nextWorld.clubs.find((c) => c.id === club.id)!;
+    const nextOwner = nextWorld.clubs.find((c) => c.id === owner!.id)!;
+    nextClub.roster = nextRoster;
+    nextClub.defaultTactics = nextTactics;
+    nextOwner.roster = nextOwner.roster.filter((p) => p.id !== playerId);
+    try {
+      nextOwner.defaultTactics = buildDefaultTactics(nextOwner.roster);
+    } catch {
+      // AI tactics are rebuilt at the next available check.
+    }
+    const loan = createLoanDeal({
+      id: `loan-in-${season}-${playerId}`,
+      player,
+      ownerClubId: owner.id,
+      borrowerClubId: club.id,
+      seasonNumber: season,
+      wageSharePct,
+      minMinutes,
+      originalWage: player.wage,
+    });
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: nextWorld,
+      loanDeals: [...(save.loanDeals ?? []), loan],
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Loan agreed: ${player.firstName} ${player.lastName} joins for ${wageSharePct}% wage share and ${minMinutes} promised minutes.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  loanOutPlayer: async (playerId, wageSharePct, minMinutes) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const window = getTransferWindow(save.world, save.currentRound);
+    if (!window.open) {
+      const message = `${window.label}. ${window.description}`;
+      set({ statusMessage: message });
+      return { ok: false, message };
+    }
+    const player = club.roster.find((p) => p.id === playerId);
+    if (!player) return { ok: false, message: 'Player not found.' };
+    const sameGender = club.roster.filter((p) => p.gender === player.gender).length;
+    if (sameGender <= 5) {
+      return { ok: false, message: 'Keep at least 5 players of each gender.' };
+    }
+    if (wageSharePct < 0 || wageSharePct > 100) {
+      return { ok: false, message: 'Wage share must be between 0 and 100%.' };
+    }
+    const borrower = findAiLoanBorrower(save.world, player, club.id);
+    if (!borrower) {
+      return { ok: false, message: 'No AI club has room for a loan player right now.' };
+    }
+    const baseWage = player.wage ?? playerWage(player, club.division);
+    const loanedPlayer: Player = {
+      ...structuredClone(player),
+      wage: loanWage(baseWage, wageSharePct),
+    };
+    const nextRoster = club.roster.filter((p) => p.id !== playerId);
+    let nextTactics = club.defaultTactics;
+    try {
+      nextTactics = buildDefaultTactics(nextRoster);
+    } catch {
+      return { ok: false, message: 'Could not build valid tactics for the new squad.' };
+    }
+    const nextWorld = structuredClone(save.world);
+    const nextClub = nextWorld.clubs.find((c) => c.id === club.id)!;
+    const nextBorrower = nextWorld.clubs.find((c) => c.id === borrower.id)!;
+    nextClub.roster = nextRoster;
+    nextClub.defaultTactics = nextTactics;
+    nextBorrower.roster = [...nextBorrower.roster, loanedPlayer];
+    const loan = createLoanDeal({
+      id: `loan-out-${save.world.seasonNumber}-${playerId}`,
+      player,
+      ownerClubId: club.id,
+      borrowerClubId: borrower.id,
+      seasonNumber: save.world.seasonNumber,
+      wageSharePct,
+      minMinutes,
+      originalWage: player.wage,
+    });
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: nextWorld,
+      loanDeals: [...(save.loanDeals ?? []), loan],
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Loan agreed: ${player.firstName} ${player.lastName} joins ${borrower.name} for ${wageSharePct}% wage share and ${minMinutes} promised minutes.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
   requestBoardSupport: async (kind) => {
     const save = get().activeSave;
     if (!save) return { ok: false, message: 'No active save.' };
@@ -1035,6 +1362,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       boardRequestsUsed: 0,
       boardRequestsSeason: save.world.seasonNumber,
       boardPromises: (save.boardPromises ?? []).filter((p) => p.status !== 'active'),
+      transferNegotiations: [],
       youthProspects: [],
       youthScoutSeason: undefined,
       youthLastMatchKey: undefined,
@@ -1067,6 +1395,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       boardRequestsUsed: 0,
       boardRequestsSeason: save.world.seasonNumber,
       boardPromises: (save.boardPromises ?? []).filter((p) => p.status !== 'active'),
+      transferNegotiations: [],
       youthProspects: [],
       youthScoutSeason: undefined,
       youthLastMatchKey: undefined,
@@ -1131,15 +1460,28 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         .find((c) => c.id === save.managedClubId)
         ?.roster.filter((p) => isContractExpired(p, save.world.seasonNumber)).length ?? 0;
     const rng = new SeededRng((save.world.seed ^ (save.world.seasonNumber * 7919)) >>> 0);
+    // Loan players return to their owner clubs before the season rollover.
+    const loanResult = resolveLoanReturns(
+      save.world,
+      save.loanDeals ?? [],
+      save.world.seasonNumber,
+      save.managedClubId,
+    );
     // The rollover includes AI clubs signing free agents; the market that is
     // left over is for the manager.
-    const { world: rolledWorld, transferMarket: market } = advanceWorldToNextSeason(save.world, rng, {
+    const { world: rolledWorld, transferMarket: market } = advanceWorldToNextSeason(loanResult.world, rng, {
       excludeClubId: save.managedClubId,
     });
+    // Pre-season window: AI clubs do basic transfer business before the new season.
+    const aiWindow = runAiTransferWindow(
+      rolledWorld,
+      new SeededRng((save.world.seed ^ (rolledWorld.seasonNumber * 15485863)) >>> 0),
+      save.managedClubId,
+    );
     // Sponsor deals last one season; fresh offers appear in the new season.
     const nextWorld = {
-      ...rolledWorld,
-      clubs: rolledWorld.clubs.map((c) =>
+      ...aiWindow.world,
+      clubs: aiWindow.world.clubs.map((c) =>
         c.id === save.managedClubId ? { ...c, sponsorDeals: [] } : c,
       ),
     };
@@ -1163,6 +1505,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       youthProspects: [],
       youthScoutSeason: undefined,
       youthLastMatchKey: undefined,
+      loanDeals: loanResult.loans,
+      transferNegotiations: [],
+      lastAiTransferKey: `${nextWorld.seasonNumber}:preseason`,
       roundReview: undefined,
       updatedAt: new Date().toISOString(),
     };
@@ -1180,7 +1525,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         expiringBeforeRollover > 0
           ? ` ${expiringBeforeRollover} contract${expiringBeforeRollover === 1 ? '' : 's'} expired.`
           : ''
-      }${intakeCount > 0 ? ` Youth intake: ${intakeCount} new ${intakeCount === 1 ? 'player' : 'players'}.` : ''}`,
+      }${intakeCount > 0 ? ` Youth intake: ${intakeCount} new ${intakeCount === 1 ? 'player' : 'players'}.` : ''}${
+        loanResult.penalties.length > 0
+          ? ` Loan promise missed: -€${loanResult.penalties.reduce((s, p) => s + p.amount, 0)}k.`
+          : loanResult.returned.length > 0
+            ? ` ${loanResult.returned.length} loan ${loanResult.returned.length === 1 ? 'player' : 'players'} returned.`
+            : ''
+      }`,
     });
   },
 
@@ -1889,10 +2240,29 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       sponsorDealNet,
     };
 
+    const nextRoundValue = Math.min(schedule.totalRegularRounds + 2, targetRound + 1);
+    const nextLoanDeals = tickLoanMinutes(save.loanDeals ?? [], managedId, simulatedResults);
+    let finalWorld = world;
+    let nextLastAiTransferKey = save.lastAiTransferKey;
+    const nextWindow = getTransferWindow(world, nextRoundValue);
+    if (nextWindow.id === 'midseason' && nextWindow.open) {
+      const aiKey = `${world.seasonNumber}:midseason`;
+      if (save.lastAiTransferKey !== aiKey) {
+        const aiWindow = runAiTransferWindow(
+          world,
+          new SeededRng((world.seed ^ (world.seasonNumber * 15485863) ^ 0x51a7) >>> 0),
+          managedId,
+        );
+        finalWorld = aiWindow.world;
+        nextLastAiTransferKey = aiKey;
+      }
+    }
     const updatedSave: SaveGameData = {
       ...save,
-      world,
-      currentRound: Math.min(schedule.totalRegularRounds + 2, targetRound + 1),
+      world: finalWorld,
+      currentRound: nextRoundValue,
+      loanDeals: nextLoanDeals,
+      lastAiTransferKey: nextLastAiTransferKey,
       seasonPlayerStats: nextPlayerStats,
       matchSummaries: nextSummaries,
       seasonHistory: history,
