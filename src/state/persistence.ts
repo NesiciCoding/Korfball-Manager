@@ -162,6 +162,8 @@ export interface SquadSavedView {
 
 export interface UserSettings {
   squadViews?: SquadSavedView[];
+  /** 3D venue detail; low helps older devices. */
+  venueQuality?: 'high' | 'low';
   theme: ThemeId;
   density: DensityMode;
   showGenderSymbols: boolean;

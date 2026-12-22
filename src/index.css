@@ -159,3 +159,8 @@ body,
 /* Clickable parts of the isometric venue drawing */
 .km-hotspot { cursor: pointer; }
 .km-hotspot:hover circle, .km-hotspot:focus-visible circle { stroke: var(--km-text); stroke-width: 0.7; }
+
+/* A venue upgrade fades and rises in when its tier changes */
+.km-grow { animation: km-grow 0.8s ease-out; }
+@keyframes km-grow { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .km-grow { animation: none; } }

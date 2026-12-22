@@ -18,6 +18,7 @@ import {
   shopUpgradeCost,
   TENURE_LABELS,
   VENUE_PARTS,
+  venueName,
   venueEffects,
   venueOf,
   venueSnapshot,
@@ -103,6 +104,9 @@ export function VenueView() {
   const [mode, setMode] = useState<'2d' | '3d'>('2d');
   const [light, setLight] = useState<'day' | 'night'>('day');
   const [selected, setSelected] = useState<VenuePartId | 'level'>('level');
+  const [cutaway, setCutaway] = useState(false);
+  const quality = useGameStore((s) => s.settings.venueQuality ?? 'high');
+  const updateSettings = useGameStore((s) => s.updateSettings);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [fallback, setFallback] = useState<string | null>(null);
 
@@ -120,8 +124,9 @@ export function VenueView() {
       primaryColor: club.identity.primaryColor,
       weather,
       night: light === 'night',
+      cutaway,
     };
-  }, [club, area, weather, light]);
+  }, [club, area, weather, light, cutaway]);
   if (!club || !activeSave || !model) return null;
 
   const venue = venueOf(club);
@@ -159,7 +164,7 @@ export function VenueView() {
   const def = selected === 'level' ? null : partDef(selected);
   const tier = selected === 'level' ? level : partTier(club, selected);
   const maxed = selected === 'level' ? level >= 5 : tier >= def!.maxTier;
-  const summary = `${club.identity.arena}: ${tenureLabel}, hall level ${level}, ${effects.capacity} seats, condition ${Math.round(condition)}%.`;
+  const summary = `${venueName(club)}: ${tenureLabel}, hall level ${level}, ${effects.capacity} seats, condition ${Math.round(condition)}%.`;
   const deal = ownHallDeal();
 
   const path: Array<{ label: string; done: boolean; action?: VenueActionId; note: string }> = [
@@ -184,7 +189,7 @@ export function VenueView() {
       <Card>
         <div className="flex flex-wrap items-end justify-between gap-3 border-t-4 pt-2" style={{ borderColor: 'var(--km-text)' }}>
           <div>
-            <h1 className="text-xl font-black">{club.identity.arena}</h1>
+            <h1 className="text-xl font-black">{venueName(club)}</h1>
             <p className="text-[11px]" style={muted}>
               {tenureLabel} · {offSeason ? 'Off-season: building work is possible' : 'In season: only equipment can be bought'} · Field weather {WEATHER_LABELS[weather]}
             </p>
@@ -217,6 +222,8 @@ export function VenueView() {
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <Segmented label="Show" value={area} onChange={changeArea} options={[{ id: 'hall', label: 'Hall' }, { id: 'field', label: 'Field' }, { id: 'campus', label: 'Campus' }]} />
         <Segmented label="View" value={mode} onChange={(m) => (m === '3d' ? show3d() : setMode('2d'))} options={[{ id: '2d', label: '2D' }, { id: '3d', label: '3D' }]} />
+        {area === 'hall' && <Segmented label="Hall" value={cutaway ? 'open' : 'closed'} onChange={(v) => setCutaway(v === 'open')} options={[{ id: 'closed', label: 'Outside' }, { id: 'open', label: 'Cutaway' }]} />}
+        {mode === '3d' && <Segmented label="Quality" value={quality} onChange={(v) => void updateSettings({ venueQuality: v })} options={[{ id: 'high', label: 'High' }, { id: 'low', label: 'Low' }]} />}
         {mode === '3d' && <Segmented label="Light" value={light} onChange={setLight} options={[{ id: 'day', label: 'Day' }, { id: 'night', label: 'Night' }]} />}
       </div>
 
@@ -225,10 +232,10 @@ export function VenueView() {
           className={`overflow-hidden rounded-lg border md:h-[min(62vh,36rem)] ${mode === '2d' ? 'aspect-[4/3] md:aspect-auto' : 'h-[62vh] min-h-72'}`} style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}>
           {mode === '3d' ? (
             <Suspense fallback={<p className="p-4 text-xs">Loading the 3D model…</p>}>
-              <Venue3D model={model} onSelect={select} summary={summary} onFail={(reason) => { setFallback(reason); setMode('2d'); }} />
+              <Venue3D lowQuality={quality === 'low'} model={model} onSelect={select} summary={summary} onFail={(reason) => { setFallback(reason); setMode('2d'); }} />
             </Suspense>
           ) : (
-            <IsoVenue club={club} area={area} selected={selected} onSelect={select} weather={weather} />
+            <IsoVenue club={club} area={area} selected={selected} onSelect={select} weather={weather} cutaway={cutaway} />
           )}
         </div>
 

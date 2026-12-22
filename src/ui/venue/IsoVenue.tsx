@@ -1,4 +1,5 @@
 import { partDef, partTier, venueEffects, venueOf, type Club, type VenuePartId, type VenueArea, type Weather } from '../../engine';
+import { supportRooms } from './rooms';
 import { Box, Hotspot, Line, Quad } from './iso';
 
 interface Props {
@@ -7,6 +8,7 @@ interface Props {
   selected: VenuePartId | 'level' | null;
   onSelect: (id: VenuePartId | 'level') => void;
   weather: Weather;
+  cutaway: boolean;
 }
 
 const LINE = 'rgba(255,255,255,0.9)';
@@ -33,13 +35,14 @@ function Korf({ x, z, tier = 0 }: { x: number; z: number; tier?: number }) {
   );
 }
 
-export function IsoVenue({ club, area, selected, onSelect, weather }: Props) {
+export function IsoVenue({ club, area, selected, onSelect, weather, cutaway }: Props) {
   const venue = venueOf(club);
   const level = club.facilityLevel ?? 1;
   const tier = (id: VenuePartId) => partTier(club, id);
   const spot = (id: VenuePartId, anchor: [number, number, number], children?: React.ReactNode) => {
     const def = partDef(id);
     return (
+      <g key={`${id}-${tier(id)}`} className="km-grow">
       <Hotspot
         label={`${def.label}: tier ${tier(id)} of ${def.maxTier}`}
         icon={def.icon}
@@ -50,6 +53,7 @@ export function IsoVenue({ club, area, selected, onSelect, weather }: Props) {
       >
         {children}
       </Hotspot>
+      </g>
     );
   };
   const primary = club.identity.primaryColor;
@@ -70,9 +74,23 @@ export function IsoVenue({ club, area, selected, onSelect, weather }: Props) {
         <Quad points={[[-hx, 0, -hz], [hx, 0, -hz], [hx, wall, -hz], [-hx, wall, -hz]]} fill="#64748b" opacity={0.45} />
         <Quad points={[[-hx, 0, -hz], [-hx, 0, hz], [-hx, wall, hz], [-hx, wall, -hz]]} fill="#475569" opacity={0.5} />
         <Box x={-hx} z={-hz - 11} w={hx * 2} d={11} h={0.4} color="#94a3b8" />
-        <Box x={-hx + 2} z={-hz - 10} w={12} d={9} h={3} color={tier('recovery') ? '#38bdf8' : '#64748b'} />
-        <Box x={-hx + 16} z={-hz - 10} w={12} d={9} h={3} color={tier('gym') ? '#fb923c' : '#64748b'} />
-        <Box x={4} z={-hz - 10} w={16} d={9} y={0} h={tier('hospitality') ? 6 : 3} color={tier('hospitality') ? '#14b8a6' : '#64748b'} />
+        {supportRooms(hx, tier).map((room) => {
+          const z = -hz - 10;
+          if (!cutaway) {
+            const h = room.part === 'hospitality' && tier(room.part) ? 6 : 3;
+            return <Box key={room.part} x={room.x} z={z} w={room.w} d={room.d} h={h} color={room.color} />;
+          }
+          return (
+            <g key={room.part}>
+              <Box x={room.x} z={z} w={room.w} d={room.d} y={0.4} h={0.1} color={room.color} />
+              <Box x={room.x} z={z} w={room.w} d={0.3} y={0.4} h={2} color={room.color} />
+              <Box x={room.x} z={z} w={0.3} d={room.d} y={0.4} h={2} color={room.color} />
+              {room.furniture.map((f, i) => (
+                <Box key={i} x={room.x + f.x} z={z + f.z} w={f.w} d={f.d} y={0.5} h={f.h} color={f.color} />
+              ))}
+            </g>
+          );
+        })}
         <Quad points={[[-hx, 0, -hz], [hx, 0, -hz], [hx, 0, hz], [-hx, 0, hz]]} fill="#8b8f94" />
         <Quad points={[[-24, 0.02, -14], [24, 0.02, -14], [24, 0.02, 14], [-24, 0.02, 14]]} fill="#27496b" />
         <Quad points={[[-20, 0.04, -10], [20, 0.04, -10], [20, 0.04, 10], [-20, 0.04, 10]]} fill={floorColor} />
@@ -94,8 +112,12 @@ export function IsoVenue({ club, area, selected, onSelect, weather }: Props) {
           </g>
         ))}
         {/* Roof edge */}
+        {!cutaway && (
+          <>
         <Line from={[-hx, wall, -hz]} to={[hx, wall, -hz]} color={tier('roof') ? '#e2e8f0' : '#64748b'} width={0.4 + tier('roof') * 0.35} />
         <Line from={[-hx, wall, -hz]} to={[-hx, wall, hz]} color={tier('roof') ? '#e2e8f0' : '#64748b'} width={0.4 + tier('roof') * 0.35} />
+          </>
+        )}
         <Hotspot label={`Hall level ${level}`} icon="⭐" anchor={[hx, 3, hz]} built selected={selected === 'level'} onSelect={() => onSelect('level')} />
         {spot('stands', [-25 - rows * 0.4, 2 + rows * 0.45, 6])}
         {spot('roof', [-hx, wall + 1.5, -hz])}

@@ -8,12 +8,13 @@ interface Props {
   /** Shown when WebGL is missing or the 3D code cannot load. */
   onFail: (reason: string) => void;
   summary: string;
+  lowQuality: boolean;
 }
 
 const BUTTON = 'rounded border px-2.5 py-1 text-[11px] font-bold';
 
 /** Loads Three.js on demand and shows the 3D venue with camera buttons. */
-export default function Venue3D({ model, onSelect, onFail, summary }: Props) {
+export default function Venue3D({ model, onSelect, onFail, summary, lowQuality }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<VenueScene | null>(null);
   const [ready, setReady] = useState(false);
@@ -26,7 +27,7 @@ export default function Venue3D({ model, onSelect, onFail, summary }: Props) {
       .then(({ createVenueScene }) => {
         if (cancelled || !host.current) return;
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        scene.current = createVenueScene(host.current, (id) => callbacks.current.onSelect(id), reduced);
+        scene.current = createVenueScene(host.current, (id) => callbacks.current.onSelect(id), reduced, lowQuality);
         setReady(true);
       })
       .catch(() => callbacks.current.onFail('The 3D view could not load on this device. Showing the 2D view.'));
@@ -34,8 +35,9 @@ export default function Venue3D({ model, onSelect, onFail, summary }: Props) {
       cancelled = true;
       scene.current?.dispose();
       scene.current = null;
+      setReady(false);
     };
-  }, []);
+  }, [lowQuality]);
 
   useEffect(() => {
     if (ready) scene.current?.update(model);

@@ -358,3 +358,9 @@ export function aiVenueInvest(club: Club, chance: (p: number) => boolean): Club 
   if (options[0] && chance(0.4)) next = applyVenueAction(next, { kind: 'part', part: options[0].id }, true);
   return next;
 }
+
+/** Hall name on screen: a naming rights sponsor renames it for the season. */
+export function venueName(club: Pick<Club, 'sponsorDeals' | 'identity'>): string {
+  const deal = club.sponsorDeals?.find((d) => d.slot === 'naming');
+  return deal ? `${deal.sponsorName} Arena` : club.identity.arena;
+}

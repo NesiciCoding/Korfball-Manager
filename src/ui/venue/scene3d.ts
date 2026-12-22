@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { VenueArea, VenuePartId, Weather } from '../../engine';
+import { supportRooms } from './rooms';
 
 export interface SceneModel {
   area: VenueArea;
@@ -18,6 +19,8 @@ export interface SceneModel {
   primaryColor: string;
   weather: Weather;
   night: boolean;
+  /** Opens the hall so the rooms can be seen. */
+  cutaway: boolean;
 }
 
 export type CameraPreset = 'overview' | 'court' | 'stands' | 'top';
@@ -34,9 +37,10 @@ export function createVenueScene(
   host: HTMLElement,
   onSelect: (id: VenuePartId | 'level') => void,
   reducedMotion: boolean,
+  lowQuality = false,
 ): VenueScene {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  const renderer = new THREE.WebGLRenderer({ antialias: !lowQuality });
+  renderer.setPixelRatio(lowQuality ? 1 : Math.min(window.devicePixelRatio, 1.75));
   host.appendChild(renderer.domElement);
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.touchAction = 'none';
@@ -134,23 +138,37 @@ export function createVenueScene(
       for (let x = -a; x <= a; x += 0.9) seats.push([x, y, b + 0.4], [x, y, -b - 0.4]);
       for (let z = -b + 0.5; z <= b - 0.5; z += 0.9) seats.push([a + 0.4, y, z], [-a - 0.4, y, z]);
     }
-    crowd(seats, Math.min(1, m.attendance / m.capacity), m.primaryColor);
-    // Low walls so the court stays visible; roof trusses show the roof upgrade.
-    box(-hx - 0.3, -hx, 0, height, -hz, hz, 0x64748b, 'level', 0.25);
-    box(-hx, hx, 0, height, -hz - 0.3, -hz, 0x64748b, 'level', 0.25);
-    for (let x = -hx; x <= hx + 0.1; x += hx / 3) box(x - 0.15, x + 0.15, height, height + 0.3 + t('roof') * 0.15, -hz, hz, t('roof') ? 0xe2e8f0 : 0x94a3b8, 'roof');
-    for (let x = -16; x <= 16; x += 8) {
-      for (const z of [-6, 6]) box(x - 0.9, x + 0.9, height - 0.5, height - 0.2, z - 0.3, z + 0.3, t('lights') ? 0xfff3b0 : 0x52525b, 'lights');
+    crowd(seats, Math.min(1, m.attendance / m.capacity) * (lowQuality ? 0.4 : 1), m.primaryColor);
+    if (!m.cutaway) {
+      // Low walls so the court stays visible; roof trusses show the roof upgrade.
+      box(-hx - 0.3, -hx, 0, height, -hz, hz, 0x64748b, 'level', 0.25);
+      box(-hx, hx, 0, height, -hz - 0.3, -hz, 0x64748b, 'level', 0.25);
+      for (let x = -hx; x <= hx + 0.1; x += hx / 3) box(x - 0.15, x + 0.15, height, height + 0.3 + t('roof') * 0.15, -hz, hz, t('roof') ? 0xe2e8f0 : 0x94a3b8, 'roof');
+      for (let x = -16; x <= 16; x += 8) {
+        for (const z of [-6, 6]) box(x - 0.9, x + 0.9, height - 0.5, height - 0.2, z - 0.3, z + 0.3, t('lights') ? 0xfff3b0 : 0x52525b, 'lights');
+      }
+      const s = 1.2 + t('scoreboard') * 0.4;
+      box(-s, s, height - 3.4, height - 1.4, -s, s, t('scoreboard') ? 0x1d4ed8 : 0x1f2937, 'scoreboard');
     }
-    const s = 1.2 + t('scoreboard') * 0.4;
-    box(-s, s, height - 3.4, height - 1.4, -s, s, t('scoreboard') ? 0x1d4ed8 : 0x1f2937, 'scoreboard');
     // Support wing behind the north stand: rooms light up when built.
     const wz = -hz - 0.5;
     box(-hx, hx, -0.3, 0, wz - 12, wz, 0xa8a29e);
-    box(-hx + 2, -hx + 14, 0, 3, wz - 10, wz - 1, t('recovery') ? 0x38bdf8 : 0x6b7280, 'recovery', 0.85);
-    box(-hx + 16, -hx + 28, 0, 3, wz - 10, wz - 1, t('gym') ? 0xfb923c : 0x6b7280, 'gym', 0.85);
-    box(4, 24, 3.4, 6.4, wz - 10, wz - 1, t('hospitality') ? 0x14b8a6 : 0x6b7280, 'hospitality', 0.8);
-    box(4, 24, 0, 3, wz - 10, wz - 1, 0x94a3b8, 'level');
+    for (const room of supportRooms(hx, t)) {
+      const z0 = wz - 10;
+      const x1 = room.x + room.w;
+      if (m.cutaway) {
+        box(room.x, x1, 0, 0.1, z0, z0 + room.d, room.color, room.part);
+        box(room.x, x1, 0, 2.2, z0, z0 + 0.25, room.color, room.part, 0.9);
+        box(room.x, room.x + 0.25, 0, 2.2, z0, z0 + room.d, room.color, room.part, 0.9);
+        for (const f of room.furniture) {
+          box(room.x + f.x, room.x + f.x + f.w, 0.1, 0.1 + f.h, z0 + f.z, z0 + f.z + f.d, f.color, room.part);
+        }
+      } else {
+        const y = room.part === 'hospitality' ? 3.4 : 0;
+        box(room.x, x1, y, y + 3, z0, z0 + room.d, room.color, room.part, 0.85);
+        if (y > 0) box(room.x, x1, 0, 3, z0, z0 + room.d, 0x94a3b8, 'level');
+      }
+    }
     // Camera platform on the TV side.
     box(-1.75, 1.75, rows * 0.4 + 0.6, rows * 0.4 + 0.8, hz - 2.6, hz - 0.1, 0x2b2f33);
   }
@@ -230,6 +248,27 @@ export function createVenueScene(
     sun.intensity = m.night ? 0.25 : 1.2;
   }
 
+  // Newly built parts rise out of the ground.
+  let growing: THREE.Object3D[] = [];
+  let grow = 1;
+  let previous: Partial<Record<VenuePartId, number>> = {};
+  function startGrowth(tiers: Partial<Record<VenuePartId, number>>, sameArea: boolean) {
+    const raised = new Set(
+      (Object.keys(tiers) as VenuePartId[]).filter((id) => (tiers[id] ?? 0) > (previous[id] ?? 0)),
+    );
+    previous = { ...tiers };
+    growing = sameArea && !reducedMotion ? pickable.filter((o) => raised.has(o.userData.part as VenuePartId)) : [];
+    for (const o of growing) o.userData.baseY = o.position.y;
+    grow = growing.length ? 0.05 : 1;
+    scaleGrowing();
+  }
+  function scaleGrowing() {
+    for (const o of growing) {
+      o.scale.y = grow;
+      o.position.y = (o.userData.baseY as number) * grow;
+    }
+  }
+
   const DISTANCE: Record<VenueArea, number> = { hall: 1, field: 1, campus: 2 };
   let dirty = true;
 
@@ -279,7 +318,12 @@ export function createVenueScene(
   const loop = () => {
     frame = requestAnimationFrame(loop);
     controls.update();
-    if (weatherPoints && !reducedMotion) {
+    if (grow < 1) {
+      grow = Math.min(1, grow + 0.02);
+      scaleGrowing();
+      dirty = true;
+    }
+    if (weatherPoints && !reducedMotion && !lowQuality) {
       const attr = weatherPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < attr.count; i++) attr.setY(i, (attr.getY(i) - 0.35 + 30) % 30);
       attr.needsUpdate = true;
@@ -310,6 +354,7 @@ export function createVenueScene(
       const changedArea = area !== model.area;
       area = model.area;
       rebuild(model);
+      startGrowth(model.tiers, !changedArea);
       if (changedArea) preset('overview');
       dirty = true;
     },
