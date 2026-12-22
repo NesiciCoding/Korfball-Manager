@@ -9,6 +9,7 @@ export * from './match/simulator';
 export * from './season/aiManager';
 export * from './season/scheduler';
 export * from './season/competitions';
+export * from './season/continentalCup';
 export * from './season/cup';
 export * from './season/superCup';
 export * from './season/promotionPlayoff';

@@ -13,6 +13,7 @@ export interface ClubSeasonRecord {
   cupTargetMet?: boolean;
   leagueTitle: boolean;
   cupWinner: boolean;
+  continentalCupWinner: boolean;
   superCupWinner: boolean;
   promoted: boolean;
   relegated: boolean;
@@ -21,7 +22,7 @@ export interface ClubSeasonRecord {
 /** One trophy in the manager career trophy case. */
 export interface ManagerTrophy {
   seasonNumber: number;
-  type: 'league' | 'cup' | 'supercup';
+  type: 'league' | 'cup' | 'continental' | 'supercup';
   clubId?: string;
   division?: number;
 }
@@ -69,6 +70,7 @@ export function buildClubSeasonRecords(
       cupTargetMet: entry.boardCupTargetMet,
       leagueTitle,
       cupWinner: entry.cupWinnerClubId === clubId,
+      continentalCupWinner: entry.continentalCupWinnerClubId === clubId,
       superCupWinner: entry.superCupWinnerClubId === clubId,
       promoted,
       relegated,
@@ -105,6 +107,9 @@ export function buildManagerTrophyCase(
     }
     if (entry.cupWinnerClubId === managedId) {
       trophies.push({ seasonNumber: entry.seasonNumber, type: 'cup', clubId: managedId });
+    }
+    if (entry.continentalCupWinnerClubId === managedId) {
+      trophies.push({ seasonNumber: entry.seasonNumber, type: 'continental', clubId: managedId });
     }
     if (entry.superCupWinnerClubId === managedId) {
       trophies.push({ seasonNumber: entry.seasonNumber, type: 'supercup', clubId: managedId });

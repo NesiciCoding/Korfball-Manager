@@ -4,7 +4,9 @@ import {
   buildNewsDigest,
   createManagerCareer,
   cupTargetLabel,
+  findClubById,
   getBoardCupTarget,
+  getContinentalCupCompetition,
   getCupCompetition,
   getLeagueCompetitions,
   getLeagueForClub,
@@ -42,12 +44,16 @@ export function DashboardView() {
 
   const schedule = getLeagueSchedule(activeSave.world);
   const standings = getStandings();
-  const clubMap = new Map(activeSave.world.clubs.map((c) => [c.id, c]));
+  const clubMap = new Map(
+    [...activeSave.world.clubs, ...(activeSave.world.internationalClubs ?? [])].map((c) => [c.id, c]),
+  );
   const myRow = standings.find((r) => r.clubId === club.id);
   const myRank = standings.findIndex((r) => r.clubId === club.id) + 1;
   const nextFixture = getNextFixture();
   const cupComp = getCupCompetition(activeSave.world);
   const cupName = cupComp?.name ?? 'National Cup';
+  const continentalComp = getContinentalCupCompetition(activeSave.world);
+  const continentalName = continentalComp?.name ?? 'Continental Cup';
   const managedLeague = getLeagueForClub(activeSave.world, activeSave.managedClubId);
   const widgets = settings.dashboardWidgets;
   const scout = getScoutReport();
@@ -96,7 +102,7 @@ export function DashboardView() {
     : [];
 
   const nextOpp = nextFixture
-    ? clubMap.get(nextFixture.homeClubId === club.id ? nextFixture.awayClubId : nextFixture.homeClubId)
+    ? findClubById(activeSave.world, nextFixture.homeClubId === club.id ? nextFixture.awayClubId : nextFixture.homeClubId)
     : undefined;
   const isHome = nextFixture ? nextFixture.homeClubId === club.id : true;
 
@@ -399,13 +405,14 @@ export function DashboardView() {
             </div>
           </div>
         </div>
-        <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {([
             ['Seasons', managerRecord.seasons],
             ['Matches', managerRecord.matches],
             ['Win rate', `${Math.round(managerWinRate(managerRecord) * 100)}%`],
             ['League titles', managerRecord.leagueTitles],
             ['Cup wins', managerRecord.cupWins],
+            ['Continental Cups', managerRecord.continentalWins ?? 0],
             ['Super Cups', managerRecord.superCupWins],
           ] as Array<[string, string | number]>).map(([label, value]) => (
             <div
@@ -533,9 +540,11 @@ export function DashboardView() {
                 {nextFixture
                   ? nextFixture.stage === 'regular'
                     ? `Next Match · Round ${nextFixture.round}`
-                    : nextFixture.stage === 'cup'
-                      ? `${cupName} · ${nextFixture.label ?? 'Cup'}`
-                      : nextFixture.stage === 'supercup'
+                    : nextFixture.stage === 'continental_cup'
+                      ? `${continentalName} · ${nextFixture.label ?? 'Knockout'}`
+                      : nextFixture.stage === 'cup'
+                        ? `${cupName} · ${nextFixture.label ?? 'Cup'}`
+                        : nextFixture.stage === 'supercup'
                         ? 'Super Cup'
                         : nextFixture.stage === 'promotion_playoff'
                           ? 'Promotion Play-off'
@@ -978,7 +987,7 @@ export function DashboardView() {
                         style={{ backgroundColor: 'var(--km-surface)' }}
                       >
                         <span className="font-mono text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
-                          {f.stage === 'cup' ? 'Cup' : f.stage === 'supercup' ? 'SC' : f.stage === 'regular' ? `R${f.round}` : 'PO'}
+                          {f.stage === 'continental_cup' ? 'CC' : f.stage === 'cup' ? 'Cup' : f.stage === 'supercup' ? 'SC' : f.stage === 'regular' ? `R${f.round}` : 'PO'}
                         </span>
                         <span className="font-semibold">
                           {h.identity.code} {f.result!.homeGoals}–{f.result!.awayGoals} {a.identity.code}

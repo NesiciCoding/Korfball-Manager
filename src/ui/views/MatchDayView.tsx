@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   buildDefaultTactics,
+  findClubById,
   findCompetitionForFixture,
   findFixture,
   formatClock,
@@ -80,8 +81,8 @@ export function MatchDayView() {
 
   const cupName = activeSave ? (getCupCompetition(activeSave.world)?.name ?? 'National Cup') : 'National Cup';
   const fixtureComp = activeSave && fixture ? findCompetitionForFixture(activeSave.world, fixture.id) : undefined;
-  const homeClub = activeSave && fixture ? activeSave.world.clubs.find((c) => c.id === fixture!.homeClubId) : null;
-  const awayClub = activeSave && fixture ? activeSave.world.clubs.find((c) => c.id === fixture!.awayClubId) : null;
+  const homeClub = activeSave && fixture ? findClubById(activeSave.world, fixture!.homeClubId) ?? null : null;
+  const awayClub = activeSave && fixture ? findClubById(activeSave.world, fixture!.awayClubId) ?? null : null;
   const managedSide: 'home' | 'away' | null =
     activeSave && fixture
       ? fixture.homeClubId === activeSave.managedClubId
@@ -485,9 +486,11 @@ export function MatchDayView() {
               >
                 {fixture.stage === 'regular'
                   ? `${fixtureComp?.name ?? 'League'} · Round ${fixture.round}`
-                  : fixture.stage === 'cup'
-                    ? `${cupName} · ${fixture.label ?? 'Cup'}`
-                    : fixture.stage === 'supercup'
+                  : fixture.stage === 'continental_cup'
+                    ? `${fixtureComp?.name ?? 'Continental Cup'} · ${fixture.label ?? 'Knockout'}`
+                    : fixture.stage === 'cup'
+                      ? `${cupName} · ${fixture.label ?? 'Cup'}`
+                      : fixture.stage === 'supercup'
                       ? 'Super Cup'
                       : fixture.stage === 'promotion_playoff'
                         ? 'Promotion Play-off'

@@ -7,8 +7,9 @@ import { getDifficulty, TUNING } from '../tuning';
 import { getLeagueCompetitions } from './competitions';
 import { computeStandings } from './standings';
 import { cupTargetLabel, generateCup } from './cup';
+import { generateContinentalCup, selectContinentalParticipants } from './continentalCup';
 import { createSuperCup } from './superCup';
-import { generatePlayer } from '../generator/worldGen';
+import { generateInternationalClubs, generatePlayer } from '../generator/worldGen';
 import type {
   Club,
   Competition,
@@ -1120,6 +1121,9 @@ export function advanceWorldToNextSeason(
   // Strength tier follows the squad strength inside the new division.
   assignDivisionTiers(clubs);
 
+  // Continental Cup qualifiers come from the season that just finished.
+  const continentalParticipants = selectContinentalParticipants(world);
+
   // New round-robin schedule for every division, built from the new division members.
   const competitions: Competition[] = [];
   let leagueRounds = 18;
@@ -1144,11 +1148,27 @@ export function advanceWorldToNextSeason(
   const superCup = createSuperCup(leagueChampionId, cupWinnerId, nextSeason);
   if (superCup) competitions.push(superCup);
 
+  // New Continental Cup draw for the best domestic clubs and international guests.
+  const internationalClubs =
+    world.internationalClubs && world.internationalClubs.length >= 2
+      ? world.internationalClubs
+      : generateInternationalClubs(world.seed);
+  competitions.push(
+    generateContinentalCup(
+      continentalParticipants,
+      internationalClubs.map((c) => c.id),
+      nextSeason,
+      leagueRounds,
+      new SeededRng((world.seed ^ (nextSeason * 49979687)) >>> 0),
+    ),
+  );
+
   return {
     world: {
       ...world,
       seasonNumber: nextSeason,
       clubs,
+      internationalClubs,
       competitions,
     },
     transferMarket,

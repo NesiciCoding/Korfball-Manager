@@ -22,12 +22,14 @@ import {
   facilityLevel,
   facilityUpgradeCost,
   findAiBuyer,
+  findClubById,
   generateJobOffers,
   generateLeagueWorld,
   generatePlayoffBracket,
   generateTransferMarket,
   getBoardCupTarget,
   getBoardTarget,
+  getContinentalCupCompetition,
   getCupCompetition,
   getDivisionCompetition,
   getLeagueCompetitions,
@@ -42,9 +44,12 @@ import {
   listAllFixtures,
   MAX_SQUAD_PER_GENDER,
   nextBoardConfidence,
+  payContinentalPrize,
+  payContinentalRoundPrizes,
   payCupPrize,
   payCupRoundPrizes,
   playerValue,
+  progressContinentalCup,
   progressCup,
   renewPlayerContract as renewContractTerms,
   roundMoney,
@@ -829,7 +834,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const fixture = get().getNextFixtureForManagedClub();
     if (!club || !fixture) return null;
     const oppId = fixture.homeClubId === club.id ? fixture.awayClubId : fixture.homeClubId;
-    const opp = save.world.clubs.find((c) => c.id === oppId);
+    const opp = findClubById(save.world, oppId);
     return opp ? buildScoutReport(opp, club) : null;
   },
 
@@ -874,6 +879,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const order: Record<Fixture['stage'], number> = {
       supercup: 0,
       cup: 1,
+      continental_cup: 1,
       regular: 2,
       promotion_playoff: 3,
       playoff_semi: 4,
@@ -895,7 +901,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const world = structuredClone(save.world);
     const managedId = save.managedClubId;
-    const clubMap = new Map(world.clubs.map((c) => [c.id, c]));
+    const clubMap = new Map(
+      [...world.clubs, ...(world.internationalClubs ?? [])].map((c) => [c.id, c]),
+    );
     const managedClub = clubMap.get(managedId);
     // Manager career: every match of the managed club counts for the win record and reputation.
     let nextManagerCareer = save.managerCareer ?? createManagerCareer(managedClub?.tier ?? 1);
@@ -1144,6 +1152,33 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cupPrizePaid = payCupPrize(world, cupComp);
     }
 
+    // Continental Cup: play the other continental fixtures of due rounds (AI clubs
+    // and international guests only) and pay the round and final prizes.
+    const continentalComp = getContinentalCupCompetition(world);
+    let continentalPrizePaid: ReturnType<typeof payContinentalPrize> = null;
+    if (continentalComp) {
+      progressContinentalCup(
+        continentalComp,
+        world.seasonNumber,
+        schedule.totalRegularRounds,
+        targetRound,
+        (cf) => {
+          const cfHome = clubMap.get(cf.homeClubId)!;
+          const cfAway = clubMap.get(cf.awayClubId)!;
+          ensureAvailable(cfHome);
+          ensureAvailable(cfAway);
+          const aiRes = simulateMatch(cfHome, cfAway, {
+            seed: buildNextFixtureSeed(world.seed, cf),
+            allowDraw: false,
+          });
+          recordPlayed(cf, aiRes);
+        },
+        managedId,
+      );
+      payContinentalRoundPrizes(world, continentalComp);
+      continentalPrizePaid = payContinentalPrize(world, continentalComp);
+    }
+
     // Post-match conditions: fitness load, recovery, injuries, form, morale and training.
     const postRng = new SeededRng(
       (world.seed ^ (world.seasonNumber * 7919) ^ (targetRound * 104729) ^ result.seed) >>> 0,
@@ -1151,7 +1186,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const conditionReport: ConditionReport = { injuries: [], trainingGains: [] };
     applyPostMatchConditions(world, simulatedResults, postRng, conditionReport, !roundAlreadyStarted);
     // Match income, gate income, sponsor income and weekly wages for every club.
-    const cupHomeClubIds = reviewedFixtures.filter((f) => f.stage === 'cup').map((f) => f.homeClubId);
+    const cupHomeClubIds = reviewedFixtures
+      .filter((f) => f.stage === 'cup' || f.stage === 'continental_cup')
+      .map((f) => f.homeClubId);
     const economy = applyRoundEconomy(world, simulatedResults, postRng, {
       chargeWages: !roundAlreadyStarted,
       cupHomeClubIds,
@@ -1280,16 +1317,28 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             ? superCupNow.fixture.homeClubId
             : superCupNow.fixture.awayClubId
           : undefined;
+      // Continental Cup winner and runner-up of the season that just ended.
+      const continentalNow = getContinentalCupCompetition(world);
+      const continentalFinal = continentalNow?.cup.rounds[continentalNow.cup.rounds.length - 1]?.fixtures[0];
+      const continentalWinnerClubId = continentalNow?.cup.winnerClubId;
+      const continentalRunnerUpClubId =
+        continentalWinnerClubId && continentalFinal?.result
+          ? continentalFinal.homeClubId === continentalWinnerClubId
+            ? continentalFinal.awayClubId
+            : continentalFinal.homeClubId
+          : undefined;
       // Manager season record: targets, trophies, promotion and new job offers from bigger clubs.
       const managedDivisionChampion = standingsByDivision.get(managedDivision)?.[0]?.clubId;
       const leagueTitle = managedDivision === 1 ? champion === managedId : managedDivisionChampion === managedId;
       const cupWin = cupNow?.cup.winnerClubId === managedId;
+      const continentalWin = continentalWinnerClubId === managedId;
       const superCupWin = superCupWinnerClubId === managedId;
       nextManagerCareer = applyManagerSeason(nextManagerCareer, {
         leagueTargetMet: targetMet,
         cupTargetMet: boardCupTargetMet,
         leagueTitle,
         cupWin,
+        continentalWin,
         superCupWin,
         promoted: managedPromoted,
       });
@@ -1341,6 +1390,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         managedBoardBonus: boardBonus,
         cupWinnerClubId: cupNow?.cup.winnerClubId,
         cupRunnerUpClubId,
+        continentalCupWinnerClubId: continentalWinnerClubId,
+        continentalCupRunnerUpClubId: continentalRunnerUpClubId,
         superCupWinnerClubId,
         topScorers,
         boardConfidence: confidenceAfter,
@@ -1408,7 +1459,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       gateIncome: managedGateIncome > 0 ? managedGateIncome : undefined,
       sponsorIncome: managedSponsorIncome,
       results: reviewedFixtures
-        .filter((f) => f.stage === 'cup' || f.stage === 'supercup' || f.stage === 'promotion_playoff' || managedLeagueIds.has(f.id))
+        .filter(
+          (f) =>
+            f.stage === 'cup' ||
+            f.stage === 'continental_cup' ||
+            f.stage === 'supercup' ||
+            f.stage === 'promotion_playoff' ||
+            managedLeagueIds.has(f.id),
+        )
         .map((f) => ({
           homeClubId: f.homeClubId,
           awayClubId: f.awayClubId,
@@ -1441,14 +1499,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     await putSaveGame(updatedSave);
     const saveSlots = await listSaveSlots();
     const cupWinnerName = cupPrizePaid
-      ? world.clubs.find((c) => c.id === cupPrizePaid.winnerClubId)?.name
+      ? findClubById(world, cupPrizePaid.winnerClubId)?.name
       : undefined;
+    const continentalWinnerName = continentalPrizePaid
+      ? findClubById(world, continentalPrizePaid.winnerClubId)?.name
+      : undefined;
+    const prizeMessage = cupPrizePaid
+      ? ` ${cupComp?.name ?? 'Cup'} winner: ${cupWinnerName ?? 'Unknown'} (+€${cupPrizePaid.winnerPrize}k).`
+      : continentalPrizePaid
+        ? ` ${continentalComp?.name ?? 'Continental Cup'} winner: ${continentalWinnerName ?? 'Unknown'} (+€${continentalPrizePaid.winnerPrize}k).`
+        : '';
     set({
       activeSave: updatedSave,
       saveSlots,
-      statusMessage: cupPrizePaid
-        ? `Result saved: ${result.homeGoals}–${result.awayGoals}. ${cupComp?.name ?? 'Cup'} winner: ${cupWinnerName ?? 'Unknown'} (+€${cupPrizePaid.winnerPrize}k).`
-        : `Result saved: ${result.homeGoals}–${result.awayGoals}.`,
+      statusMessage: `Result saved: ${result.homeGoals}–${result.awayGoals}.${prizeMessage}`,
     });
   },
 
@@ -1504,8 +1568,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextFix = get().getNextFixtureForManagedClub();
     if (!nextFix) return;
     const world = structuredClone(save.world);
-    const home = world.clubs.find((c) => c.id === nextFix.homeClubId)!;
-    const away = world.clubs.find((c) => c.id === nextFix.awayClubId)!;
+    const home = findClubById(world, nextFix.homeClubId)!;
+    const away = findClubById(world, nextFix.awayClubId)!;
     if (home.id !== save.managedClubId) ensureClubAvailable(home);
     if (away.id !== save.managedClubId) ensureClubAvailable(away);
     const res = simulateMatch(home, away, {
