@@ -6,6 +6,10 @@ import {
   BOARD_REQUEST_INFO,
   BOARD_REQUEST_KINDS,
   activeBoardPromiseCount,
+  PREPARATION_OPTIONS,
+  preparationOf,
+  scoutedWeakSpots,
+  type MatchPreparation,
   fanGrowthTarget,
   boardPromiseProgress,
   boardRequestsUsedInSeason,
@@ -70,6 +74,11 @@ export function DashboardView() {
   const managedLeague = getLeagueForClub(activeSave.world, activeSave.managedClubId);
   const widgets = settings.dashboardWidgets;
   const scout = getScoutReport();
+  const setPreparation = useGameStore((s) => s.setPreparation);
+  const scoutedOpponent = scout
+    ? activeSave.world.clubs.find((c) => c.name === scout.opponentName)
+    : undefined;
+  const weakSpots = scoutedOpponent ? scoutedWeakSpots(club, scoutedOpponent) : [];
   const championId = schedule.playoffs?.championClubId;
   // Lower divisions end with the final table; the top division ends with the Grand Final.
   const divisionDecided =
@@ -945,10 +954,34 @@ export function DashboardView() {
                     <li key={idx}>{tip}</li>
                   ))}
                 </ul>
+                {weakSpots.map((line) => (
+                  <p key={line} className="mt-1 text-[11px] font-semibold" style={{ color: 'var(--km-accent)' }}>
+                    {line}
+                  </p>
+                ))}
               </div>
             )}
 
             {nextFixture && (
+              <>
+              <label className="mt-3 block text-xs">
+                <span className="font-semibold">Match preparation</span>
+                <select
+                  value={preparationOf(club)}
+                  onChange={(e) => void setPreparation(e.target.value as MatchPreparation)}
+                  className="ml-2 rounded border px-2 py-1 text-xs"
+                  style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)', color: 'var(--km-text)' }}
+                >
+                  {PREPARATION_OPTIONS.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="mt-1 block text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                  {PREPARATION_OPTIONS.find((o) => o.id === preparationOf(club))?.effect} Stays until you change it.
+                </span>
+              </label>
               <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-3" style={{ borderColor: 'var(--km-border)' }}>
                 <button
                   type="button"
@@ -976,6 +1009,7 @@ export function DashboardView() {
                   Quick-Sim Round
                 </button>
               </div>
+              </>
             )}
           </section>
         )}
