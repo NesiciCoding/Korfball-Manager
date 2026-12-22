@@ -187,6 +187,8 @@ export const TUNING = {
     /** Young-player promise: matches needed and maximum age counted as young. */
     promiseYoungMatches: 5,
     promiseYoungMaxAge: 23,
+    /** Fan-growth promise: membership growth needed by the end of the season. */
+    promiseFanGrowth: 0.1,
   },
   competition: {
     /** Clubs promoted from Division 2 and relegated from Division 1 after each season. */

@@ -36,6 +36,7 @@ import {
   cupReachedRound,
   evaluateBoardPromises,
   evaluateSponsorDeals,
+  fanGrowthTarget,
   generateSponsorOffers,
   hasActiveBoardPromise,
   resolveBoardRequest,
@@ -1488,7 +1489,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({ statusMessage: message });
       return { ok: false, message };
     }
-    const promise = createBoardPromise(kind, season, options);
+    const managed = save.world.clubs.find((c) => c.id === save.managedClubId);
+    const promise = createBoardPromise(kind, season, {
+      ...options,
+      targetMembers: managed ? fanGrowthTarget(managed) : undefined,
+    });
     if (kind === 'cup_round') {
       const cupComp = getCupCompetition(save.world);
       const totalRounds = cupComp?.cup.totalRounds ?? 5;
@@ -1503,7 +1508,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const label =
       kind === 'young_player_minutes'
         ? `give a U${TUNING.board.promiseYoungMaxAge + 1} player at least ${promise.targetMatches} matches`
-        : `reach cup round ${promise.targetRound}`;
+        : kind === 'fan_growth'
+          ? `grow the club to ${promise.targetMembers} members`
+          : `reach cup round ${promise.targetRound}`;
     const message = `Promise made: ${label}.`;
     set({ activeSave: updatedSave, statusMessage: message });
     return { ok: true, message };
