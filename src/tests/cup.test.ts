@@ -37,8 +37,9 @@ function playCupFixture(world: LeagueWorld, f: Fixture, idx: number) {
 describe('National Cup', () => {
   it('creates a cup competition in the world next to the league', () => {
     const world = generateLeagueWorld(20261220);
-    expect(world.competitions).toHaveLength(3);
+    expect(world.competitions).toHaveLength(4);
     expect(world.competitions.filter((c) => c.kind === 'league')).toHaveLength(2);
+    expect(world.competitions.some((c) => c.kind === 'continental_cup')).toBe(true);
     const cup = getCupCompetition(world);
     expect(cup).toBeDefined();
     expect(cup!.id).toBe('national-cup');

@@ -1,9 +1,20 @@
 import { useState } from 'react';
 import {
+  BOARD_PROMISE_KINDS,
+  BOARD_REQUEST_INFO,
+  BOARD_REQUEST_KINDS,
+  activeBoardPromiseCount,
+  boardPromiseProgress,
+  boardRequestsUsedInSeason,
   boardTargetLabel,
   buildNewsDigest,
+  canRequestBoardSupport,
+  cupReachedRound,
+  createManagerCareer,
   cupTargetLabel,
+  findClubById,
   getBoardCupTarget,
+  getContinentalCupCompetition,
   getCupCompetition,
   getLeagueCompetitions,
   getLeagueForClub,
@@ -11,6 +22,7 @@ import {
   getOverallRating,
   isBoardWarning,
   listAllFixtures,
+  managerWinRate,
   TUNING,
 } from '../../engine';
 import { useGameStore } from '../../state/gameStore';
@@ -29,7 +41,11 @@ export function DashboardView() {
   const getScoutReport = useGameStore((s) => s.getScoutReport);
   const startNextSeason = useGameStore((s) => s.startNextSeason);
   const takeJobAtClub = useGameStore((s) => s.takeJobAtClub);
+  const acceptJobOffer = useGameStore((s) => s.acceptJobOffer);
+  const dismissJobOffers = useGameStore((s) => s.dismissJobOffers);
   const getBoardTargetPosition = useGameStore((s) => s.getBoardTargetPosition);
+  const requestBoardSupport = useGameStore((s) => s.requestBoardSupport);
+  const makeBoardPromise = useGameStore((s) => s.makeBoardPromise);
   const [guideHidden, setGuideHidden] = useState(false);
   const [roundHidden, setRoundHidden] = useState(false);
 
@@ -38,12 +54,16 @@ export function DashboardView() {
 
   const schedule = getLeagueSchedule(activeSave.world);
   const standings = getStandings();
-  const clubMap = new Map(activeSave.world.clubs.map((c) => [c.id, c]));
+  const clubMap = new Map(
+    [...activeSave.world.clubs, ...(activeSave.world.internationalClubs ?? [])].map((c) => [c.id, c]),
+  );
   const myRow = standings.find((r) => r.clubId === club.id);
   const myRank = standings.findIndex((r) => r.clubId === club.id) + 1;
   const nextFixture = getNextFixture();
   const cupComp = getCupCompetition(activeSave.world);
   const cupName = cupComp?.name ?? 'National Cup';
+  const continentalComp = getContinentalCupCompetition(activeSave.world);
+  const continentalName = continentalComp?.name ?? 'Continental Cup';
   const managedLeague = getLeagueForClub(activeSave.world, activeSave.managedClubId);
   const widgets = settings.dashboardWidgets;
   const scout = getScoutReport();
@@ -75,6 +95,24 @@ export function DashboardView() {
   const confidence = activeSave.boardConfidence ?? TUNING.economy.confidenceStart;
   const lowConfidence = isBoardWarning(confidence);
   const sacked = Boolean(activeSave.sacked);
+  const seasonNumber = activeSave.world.seasonNumber;
+  const boardRequests = activeSave.boardRequests ?? [];
+  const boardPromises = activeSave.boardPromises ?? [];
+  const requestsUsed = boardRequestsUsedInSeason(boardRequests, seasonNumber);
+  const cupReached = cupReachedRound(cupComp, club.id);
+  const promiseProgress = boardPromises
+    .filter((p) => p.seasonNumber === seasonNumber)
+    .map((promise) =>
+      boardPromiseProgress(promise, {
+        seasonNumber,
+        club,
+        seasonPlayerStats: activeSave.seasonPlayerStats,
+        cupReachedRound: cupReached,
+      }),
+    );
+  const cupPromiseTarget = Math.min(cupComp?.cup.totalRounds ?? 5, cupTargetRound + 1);
+  const managerRecord = activeSave.managerCareer ?? createManagerCareer(club.tier);
+  const jobOffers = sacked ? [] : activeSave.jobOffers ?? [];
   const leagueComps = getLeagueCompetitions(activeSave.world);
   const divisionName = (division: number) =>
     leagueComps.find((c) => c.division === division)?.name ?? `Division ${division}`;
@@ -90,7 +128,7 @@ export function DashboardView() {
     : [];
 
   const nextOpp = nextFixture
-    ? clubMap.get(nextFixture.homeClubId === club.id ? nextFixture.awayClubId : nextFixture.homeClubId)
+    ? findClubById(activeSave.world, nextFixture.homeClubId === club.id ? nextFixture.awayClubId : nextFixture.homeClubId)
     : undefined;
   const isHome = nextFixture ? nextFixture.homeClubId === club.id : true;
 
@@ -327,10 +365,18 @@ export function DashboardView() {
                     Cup prize won: <strong style={{ color: 'var(--km-good)' }}>+€{roundReview.cupPrizeWon}k</strong>
                   </div>
                 )}
-                <div className="text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-                  Board target: {boardTargetLabel(roundReview.boardTargetPosition).toLowerCase()}. Current position: #
-                  {myRank || '—'}.
+                                <div className="text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                  Board target: {boardTargetLabel(roundReview.boardTargetPosition).toLowerCase()}. Current position: #{myRank || '—'}.
                 </div>
+                {roundReview.promiseResults && roundReview.promiseResults.length > 0 && (
+                  <ul className="mt-1 space-y-0.5 text-[11px]">
+                    {roundReview.promiseResults.map((line, idx) => (
+                      <li key={idx} style={{ color: line.startsWith('Promise kept') ? 'var(--km-good)' : 'var(--km-bad)' }}>
+                        {line}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
           </div>
@@ -366,6 +412,107 @@ export function DashboardView() {
         </section>
       )}
 
+      {/* Manager career record and reputation */}
+      <section
+        className="km-card rounded-lg border"
+        style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
+        aria-label="Manager career"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+              Manager Career
+            </h2>
+            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+              Reputation grows with wins, targets met and trophies. Bigger clubs offer jobs when it is high enough.
+            </p>
+          </div>
+          <div
+            className="rounded-md border px-3 py-1.5 text-right"
+            style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+          >
+            <div className="text-[10px] uppercase" style={{ color: 'var(--km-text-muted)' }}>
+              Reputation
+            </div>
+            <div className="font-mono text-lg font-black" style={{ color: 'var(--km-accent)' }}>
+              {managerRecord.reputation}
+            </div>
+          </div>
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {([
+            ['Seasons', managerRecord.seasons],
+            ['Matches', managerRecord.matches],
+            ['Win rate', `${Math.round(managerWinRate(managerRecord) * 100)}%`],
+            ['League titles', managerRecord.leagueTitles],
+            ['Cup wins', managerRecord.cupWins],
+            ['Continental Cups', managerRecord.continentalWins ?? 0],
+            ['Super Cups', managerRecord.superCupWins],
+          ] as Array<[string, string | number]>).map(([label, value]) => (
+            <div
+              key={label}
+              className="rounded border px-2 py-1.5 text-center"
+              style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+            >
+              <div className="font-mono text-sm font-extrabold tabular-nums">{value}</div>
+              <div className="text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+                {label}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* End-of-season job offers from bigger clubs */}
+      {jobOffers.length > 0 && (
+        <section
+          className="km-card rounded-lg border"
+          style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-accent)' }}
+          aria-label="Job offers"
+        >
+          <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-accent)' }}>
+            Job Offers
+          </h2>
+          <p className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+            A bigger club wants you for next season. Accept to move, or stay with {club.name}.
+          </p>
+          <div className="mt-2 space-y-1.5">
+            {jobOffers.map((offer) => (
+              <div
+                key={offer.clubId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border p-2 text-xs"
+                style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+              >
+                <div>
+                  <span className="font-bold">{offer.clubName}</span>
+                  <span className="ml-1.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                    {divisionName(offer.division)} · Tier {offer.tier}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void acceptJobOffer(offer.clubId)}
+                    className="rounded px-2.5 py-1 text-[11px] font-bold"
+                    style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
+                  >
+                    Accept job
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void dismissJobOffers()}
+                    className="rounded border px-2.5 py-1 text-[11px] font-bold"
+                    style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-bg-elevated)' }}
+                  >
+                    Stay at {club.name}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Compact club KPI strip */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
         {[
@@ -392,6 +539,130 @@ export function DashboardView() {
           </div>
         ))}
       </div>
+
+      {/* Board requests and promises */}
+      <section
+        className="km-card rounded-lg border"
+        style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
+        aria-label="Board requests and promises"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+              Board Requests & Promises
+            </h2>
+            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+              Ask the board for support or make a promise. Keeping a promise raises confidence; failing lowers it.
+              Requests used this season: {requestsUsed}/{TUNING.board.maxRequestsPerSeason}.
+            </p>
+          </div>
+          <div
+            className="rounded-md border px-2.5 py-1 text-right text-[11px]"
+            style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+          >
+            Confidence: <strong>{confidence}</strong>
+          </div>
+        </div>
+        <div className="mt-2 grid gap-2 lg:grid-cols-2">
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+              Ask for support
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {BOARD_REQUEST_KINDS.map((kind) => {
+                const info = BOARD_REQUEST_INFO[kind];
+                const check = canRequestBoardSupport(boardRequests, seasonNumber, kind);
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    disabled={!check.ok || sacked}
+                    title={check.ok ? `${info.description} Grant: €${TUNING.board.requestGrant[kind]}k.` : check.message}
+                    onClick={() => void requestBoardSupport(kind)}
+                    className="rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
+                    style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+                  >
+                    {info.label} (+€{TUNING.board.requestGrant[kind]}k)
+                  </button>
+                );
+              })}
+            </div>
+            {boardRequests.filter((r) => r.seasonNumber === seasonNumber).length > 0 && (
+              <ul className="mt-2 space-y-1 text-[11px]">
+                {boardRequests
+                  .filter((r) => r.seasonNumber === seasonNumber)
+                  .map((r) => (
+                    <li key={r.id} className="rounded px-2 py-1" style={{ backgroundColor: 'var(--km-surface)' }}>
+                      <strong>{r.label}:</strong>{' '}
+                      <span style={{ color: r.outcome === 'declined' ? 'var(--km-bad)' : 'var(--km-good)' }}>
+                        {r.outcome === 'declined' ? 'declined' : r.outcome === 'accepted_with_condition' ? 'accepted with condition' : 'accepted'}
+                      </span>{' '}
+                      <span style={{ color: 'var(--km-text-muted)' }}>{r.message}</span>
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </div>
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+              Make a promise ({activeBoardPromiseCount(boardPromises, seasonNumber)}/{TUNING.board.maxActivePromises} active)
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {BOARD_PROMISE_KINDS.map((kind) => {
+                const active = promiseProgress.some((p) => p.promise.kind === kind && p.promise.status === 'active');
+                const full = activeBoardPromiseCount(boardPromises, seasonNumber) >= TUNING.board.maxActivePromises;
+                const disabled = active || full || sacked;
+                const label =
+                  kind === 'young_player_minutes'
+                    ? `Give a U${TUNING.board.promiseYoungMaxAge + 1} player ${TUNING.board.promiseYoungMatches} matches`
+                    : cupComp
+                      ? cupTargetLabel(cupPromiseTarget, cupComp.cup.totalRounds, cupComp.cup.playInRound ?? false)
+                      : `Reach cup round ${cupPromiseTarget}`;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      void makeBoardPromise(
+                        kind,
+                        kind === 'cup_round' ? { targetRound: cupPromiseTarget } : {},
+                      )
+                    }
+                    className="rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
+                    style={{ backgroundColor: 'var(--km-surface)', borderColor: 'var(--km-border)' }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            {promiseProgress.length > 0 && (
+              <ul className="mt-2 space-y-1 text-[11px]">
+                {promiseProgress.map((p) => (
+                  <li key={p.promise.id} className="rounded px-2 py-1" style={{ backgroundColor: 'var(--km-surface)' }}>
+                    <strong>{p.label}</strong> ·{' '}
+                    <span
+                      style={{
+                        color:
+                          p.promise.status === 'kept'
+                            ? 'var(--km-good)'
+                            : p.promise.status === 'failed'
+                              ? 'var(--km-bad)'
+                              : p.done
+                                ? 'var(--km-good)'
+                                : 'var(--km-text-muted)',
+                      }}
+                    >
+                      {p.promise.status === 'active' ? p.progress : p.promise.status}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
 
       {/* League news digest */}
       {news.length > 0 && (
@@ -427,9 +698,11 @@ export function DashboardView() {
                 {nextFixture
                   ? nextFixture.stage === 'regular'
                     ? `Next Match · Round ${nextFixture.round}`
-                    : nextFixture.stage === 'cup'
-                      ? `${cupName} · ${nextFixture.label ?? 'Cup'}`
-                      : nextFixture.stage === 'supercup'
+                    : nextFixture.stage === 'continental_cup'
+                      ? `${continentalName} · ${nextFixture.label ?? 'Knockout'}`
+                      : nextFixture.stage === 'cup'
+                        ? `${cupName} · ${nextFixture.label ?? 'Cup'}`
+                        : nextFixture.stage === 'supercup'
                         ? 'Super Cup'
                         : nextFixture.stage === 'promotion_playoff'
                           ? 'Promotion Play-off'
@@ -872,7 +1145,7 @@ export function DashboardView() {
                         style={{ backgroundColor: 'var(--km-surface)' }}
                       >
                         <span className="font-mono text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
-                          {f.stage === 'cup' ? 'Cup' : f.stage === 'supercup' ? 'SC' : f.stage === 'regular' ? `R${f.round}` : 'PO'}
+                          {f.stage === 'continental_cup' ? 'CC' : f.stage === 'cup' ? 'Cup' : f.stage === 'supercup' ? 'SC' : f.stage === 'regular' ? `R${f.round}` : 'PO'}
                         </span>
                         <span className="font-semibold">
                           {h.identity.code} {f.result!.homeGoals}–{f.result!.awayGoals} {a.identity.code}

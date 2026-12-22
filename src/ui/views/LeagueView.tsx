@@ -2,9 +2,11 @@ import { useState } from 'react';
 import {
   boardTargetLabel,
   buildClubHonours,
+  continentalRoundPrize,
   cupRoundPrize,
   cupTargetLabel,
   formatClock,
+  getContinentalCupCompetition,
   getCupCompetition,
   getLeagueForClub,
   getLeagueSchedule,
@@ -18,7 +20,7 @@ import type { SavedMatchSummary } from '../../state/persistence';
 import { ClubBadge, GenderBadge, MatchRatingPill, RatingPill } from '../components/Badges';
 import { IconClose } from '../components/Icons';
 
-type LeagueTab = 'standings' | 'fixtures' | 'cup' | 'scorers' | 'playoffs' | 'awards' | 'honours';
+type LeagueTab = 'standings' | 'fixtures' | 'cup' | 'continental' | 'scorers' | 'playoffs' | 'awards' | 'honours';
 
 export function LeagueView() {
   const activeSave = useGameStore((s) => s.activeSave);
@@ -49,7 +51,9 @@ export function LeagueView() {
   const promotionSpots = TUNING.competition.promotionSpots;
   const schedule = selectedLeague.schedule;
   const standings = getStandings(selectedLeague.division);
-  const clubMap = new Map(activeSave.world.clubs.map((c) => [c.id, c]));
+  const clubMap = new Map(
+    [...activeSave.world.clubs, ...(activeSave.world.internationalClubs ?? [])].map((c) => [c.id, c]),
+  );
   const totalRounds = schedule.totalRegularRounds;
   const roundFixtures = schedule.fixtures.filter((f) => f.round === selectedRound);
   const history = activeSave.seasonHistory ?? [];
@@ -57,7 +61,7 @@ export function LeagueView() {
   const promotionPlayoff = getPromotionPlayoffCompetition(activeSave.world);
 
   const playerLookup = new Map<string, { name: string; gender: 'F' | 'M'; code: string }>();
-  for (const c of activeSave.world.clubs) {
+  for (const c of [...activeSave.world.clubs, ...(activeSave.world.internationalClubs ?? [])]) {
     for (const p of c.roster) {
       playerLookup.set(p.id, {
         name: `${p.firstName} ${p.lastName}`,
@@ -78,6 +82,7 @@ export function LeagueView() {
 
   const playoffs = schedule.playoffs;
   const cupComp = getCupCompetition(activeSave.world);
+  const continentalComp = getContinentalCupCompetition(activeSave.world);
   const superCupComp = getSuperCupCompetition(activeSave.world);
   const managedSeasonDecided =
     managedDivision === 1
@@ -97,6 +102,7 @@ export function LeagueView() {
             ['standings', 'Standings'],
             ['fixtures', 'Fixtures & Results'],
             ['cup', 'National Cup'],
+            ['continental', 'Continental Cup'],
             ['scorers', 'Top Scorers (M/F)'],
             ['playoffs', 'Playoffs Bracket'],
             ['awards', 'Awards & History'],
@@ -534,6 +540,156 @@ export function LeagueView() {
         );
       })()}
 
+      {tab === 'continental' && (() => {
+        if (!continentalComp) {
+          return (
+            <div
+              className="km-card rounded-lg border p-4 text-xs"
+              style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)', color: 'var(--km-text-muted)' }}
+            >
+              No Continental Cup is drawn for this season.
+            </div>
+          );
+        }
+        const cup = continentalComp.cup;
+        const winner = cup.winnerClubId ? clubMap.get(cup.winnerClubId) : undefined;
+        return (
+          <section
+            className="km-card rounded-lg border"
+            style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
+            aria-label="Continental Cup"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
+                {continentalComp.name} · Season {continentalComp.seasonNumber}
+              </h2>
+              {winner ? (
+                <span
+                  className="rounded px-2 py-0.5 text-[11px] font-bold"
+                  style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
+                >
+                  Winner: {winner.name}
+                </span>
+              ) : (
+                <span className="text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                  Best domestic clubs vs clubs from other countries · {cup.totalRounds} rounds
+                </span>
+              )}
+            </div>
+            {cup.byes.length > 0 && (
+              <p className="mt-2 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                Byes to round 2: {cup.byes.map((id) => clubMap.get(id)?.name ?? id).join(', ')}
+              </p>
+            )}
+            <div className="mt-3 space-y-3">
+              {[...cup.rounds].reverse().map((round) => (
+                <div key={round.round}>
+                  <div
+                    className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--km-text-muted)' }}
+                  >
+                    <span>{round.name}</span>
+                    <span>
+                      League round {round.leagueRound} ·{' '}
+                      {round.round < cup.totalRounds
+                        ? `Winner €${continentalRoundPrize(round.round, cup.totalRounds)}k`
+                        : `Winner €${TUNING.economy.continentalCup.winnerPrize}k / Runner-up €${TUNING.economy.continentalCup.runnerUpPrize}k`}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 grid gap-2 md:grid-cols-2">
+                    {round.fixtures.map((f) => {
+                      const h = clubMap.get(f.homeClubId)!;
+                      const a = clubMap.get(f.awayClubId)!;
+                      const involvesMe =
+                        f.homeClubId === activeSave.managedClubId || f.awayClubId === activeSave.managedClubId;
+                      return (
+                        <div
+                          key={f.id}
+                          className="flex items-center justify-between gap-3 rounded-lg border p-3"
+                          style={{
+                            backgroundColor: 'var(--km-bg-elevated)',
+                            borderColor: involvesMe ? 'var(--km-accent)' : 'var(--km-border)',
+                          }}
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <ClubBadge identity={h.identity} size={24} />
+                            <span className="truncate text-xs font-bold">
+                              {h.name}
+                              {h.country && (
+                                <span className="ml-1 text-[10px] font-normal" style={{ color: 'var(--km-text-muted)' }}>
+                                  ({h.country})
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="shrink-0 text-center">
+                            {f.played && f.result ? (
+                              <div className="flex flex-col items-center gap-1">
+                                <span
+                                  className="rounded px-2 py-1 font-mono text-sm font-black"
+                                  style={{ backgroundColor: 'var(--km-surface)' }}
+                                >
+                                  {f.result.homeGoals} – {f.result.awayGoals}
+                                </span>
+                                {f.result.wentToOvertime && (
+                                  <span className="text-[9px] font-bold" style={{ color: 'var(--km-text-muted)' }}>
+                                    AFTER OT
+                                  </span>
+                                )}
+                                {activeSave.matchSummaries[f.id] && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setReport(activeSave.matchSummaries[f.id]!)}
+                                    className="rounded border px-1.5 py-0.5 text-[10px] font-bold hover:opacity-80"
+                                    style={{ borderColor: 'var(--km-border)', backgroundColor: 'var(--km-surface)' }}
+                                  >
+                                    Report
+                                  </button>
+                                )}
+                              </div>
+                            ) : involvesMe ? (
+                              <button
+                                type="button"
+                                onClick={() => launchMatchDay(f.id)}
+                                className="rounded px-2 py-1 text-[11px] font-bold"
+                                style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
+                              >
+                                Play
+                              </button>
+                            ) : (
+                              <span className="font-mono text-xs" style={{ color: 'var(--km-text-muted)' }}>
+                                vs
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+                            <span className="truncate text-right text-xs font-bold">
+                              {a.name}
+                              {a.country && (
+                                <span className="ml-1 text-[10px] font-normal" style={{ color: 'var(--km-text-muted)' }}>
+                                  ({a.country})
+                                </span>
+                              )}
+                            </span>
+                            <ClubBadge identity={a.identity} size={24} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {cup.rounds.length < cup.totalRounds && (
+              <p className="mt-3 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                The next round is drawn when the current round is complete. Continental matches are played on Match Day
+                in the same week as the league round shown above.
+              </p>
+            )}
+          </section>
+        );
+      })()}
+
       {tab === 'scorers' && (
         <div className="space-y-2">
           <div className="flex gap-1.5">
@@ -698,6 +854,17 @@ export function LeagueView() {
                         )}
                       </div>
                     )}
+                    {currentReview.continentalCupWinnerClubId && (
+                      <div className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                        Continental Cup winner:{' '}
+                        <strong style={{ color: 'var(--km-text)' }}>
+                          {clubMap.get(currentReview.continentalCupWinnerClubId)?.name ?? 'Unknown'}
+                        </strong>
+                        {currentReview.continentalCupRunnerUpClubId && (
+                          <> · Runner-up: {clubMap.get(currentReview.continentalCupRunnerUpClubId)?.name ?? 'Unknown'}</>
+                        )}
+                      </div>
+                    )}
                     {currentReview.divisionResults?.map((dr) => (
                       <div key={dr.division} className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
                         {leagueComps.find((c) => c.division === dr.division)?.name ?? `Division ${dr.division}`}:{' '}
@@ -824,6 +991,17 @@ export function LeagueView() {
                           </strong>
                           {entry.cupRunnerUpClubId && (
                             <> · Runner-up: {clubMap.get(entry.cupRunnerUpClubId)?.name ?? 'Unknown'}</>
+                          )}
+                        </div>
+                      )}
+                      {entry.continentalCupWinnerClubId && (
+                        <div className="mt-0.5 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                          {continentalComp?.name ?? 'Continental Cup'} winner:{' '}
+                          <strong style={{ color: 'var(--km-text)' }}>
+                            {clubMap.get(entry.continentalCupWinnerClubId)?.name ?? 'Unknown'}
+                          </strong>
+                          {entry.continentalCupRunnerUpClubId && (
+                            <> · Runner-up: {clubMap.get(entry.continentalCupRunnerUpClubId)?.name ?? 'Unknown'}</>
                           )}
                         </div>
                       )}

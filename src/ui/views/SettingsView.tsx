@@ -182,7 +182,7 @@ export function SettingsView() {
           <div>
             <h2 className="text-sm font-extrabold">Save Slots (IndexedDB) & JSON Backups</h2>
             <p className="mt-0.5 text-xs" style={{ color: 'var(--km-text-muted)' }}>
-              Careers auto-save after matches, tactics, training, transfers and season changes. Save format v8 migrates older saves automatically. Export or import full JSON backups anytime.
+              Careers auto-save after matches, tactics, training, transfers and season changes. Save format v11 migrates older saves automatically. Export or import full JSON backups anytime.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">

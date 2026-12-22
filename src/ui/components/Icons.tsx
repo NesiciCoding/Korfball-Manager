@@ -72,6 +72,14 @@ export const IconTrophy = (p: IconProps) => (
   </Base>
 );
 
+export const IconHistory = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+    <polyline points="3 3 3 8 8 8" />
+    <polyline points="12 7 12 12 15 14" />
+  </Base>
+);
+
 export const IconSettings = (p: IconProps) => (
   <Base {...p}>
     <circle cx="12" cy="12" r="3" />

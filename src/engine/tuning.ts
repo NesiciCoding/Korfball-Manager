@@ -23,6 +23,12 @@ export const TUNING = {
     cupRunnerUpPrize: 12,
     /** Prize for winning a cup tie by round (play-in, Round of 16, Quarter-final, Semi-final). */
     cupRoundPrizes: [1, 2, 4, 8] as readonly number[],
+    /** Continental Cup prize money (thousands of euros): round wins, winner and runner-up. */
+    continentalCup: {
+      roundPrizes: [12, 20, 35] as readonly number[],
+      winnerPrize: 120,
+      runnerUpPrize: 60,
+    },
     /** Base match income (thousands of euros) per match after each round. */
     homeMatchIncomeMin: 1,
     homeMatchIncomeMax: 2,
@@ -96,6 +102,27 @@ export const TUNING = {
     expectedPositionByTier: { 1: 9, 2: 7, 3: 5, 4: 3, 5: 1 } as Record<number, number>,
     /** Cup round the board expects a club of each tier to reach (5 rounds in a 20-club cup). */
     cupTargetRoundByTier: { 1: 2, 2: 2, 3: 3, 4: 3, 5: 4 } as Record<number, number>,
+    /** Board requests and promises. */
+    maxRequestsPerSeason: 2,
+    /** Board confidence at or above this accepts a request without a condition. */
+    requestConfidenceTrust: 45,
+    /** Board confidence at or above this accepts a request with a harder target. */
+    requestConfidenceCondition: 28,
+    /** Budget grant for each request kind (thousands of euros). */
+    requestGrant: {
+      facility_funding: 30,
+      wage_budget: 25,
+      transfer_budget: 35,
+      youth_investment: 20,
+    } as Record<string, number>,
+    /** Maximum active promises at the same time. */
+    maxActivePromises: 2,
+    /** Board confidence change for keeping or failing a promise. */
+    promiseKeptConfidence: 5,
+    promiseFailedConfidence: -8,
+    /** Young-player promise: matches needed and maximum age counted as young. */
+    promiseYoungMatches: 5,
+    promiseYoungMaxAge: 23,
   },
   competition: {
     /** Clubs promoted from Division 2 and relegated from Division 1 after each season. */
@@ -118,6 +145,74 @@ export const TUNING = {
     seasonAgeFactorPrime: 1,
     seasonAgeFactorVeteran: 0.45,
     retireAge: 36,
+  },
+  manager: {
+    /** Starting reputation = base + club tier * perTier (0-100). */
+    startReputationBase: 25,
+    startReputationPerTier: 3,
+    /** Reputation change for a match result. */
+    reputationWin: 0.4,
+    reputationDraw: 0.1,
+    reputationLoss: -0.2,
+    /** Reputation gain for meeting targets, trophies and promotion. */
+    reputationLeagueTargetMet: 4,
+    reputationCupTargetMet: 2,
+    reputationLeagueTitle: 6,
+    reputationCupWin: 4,
+    reputationSuperCupWin: 2,
+    reputationContinentalWin: 10,
+    reputationPromotion: 3,
+    /** Reputation a bigger club needs before it offers the manager a job. */
+    offerReputationBase: 40,
+    /** Extra reputation needed for each tier step up. */
+    offerReputationPerTierDiff: 8,
+    maxJobOffers: 2,
+  },
+  morale: {
+    /** Morale range (0-100, 50 = neutral). */
+    min: 15,
+    max: 98,
+    /** Morale change for a win, a draw and a loss. */
+    winGain: 3,
+    drawGain: 1,
+    lossDrop: 3,
+    /** Playing this many minutes in a match adds morale. */
+    playingTimeMinutes: 15,
+    playingTimeBonus: 2,
+    /** Good players (rating at or above this) lose morale when they sit on the bench. */
+    benchGoodRating: 62,
+    benchGoodDrop: 2,
+    /** Other bench players recover a little morale each round. */
+    benchRecovery: 1,
+    /** After this many losses in a row, a loss costs extra morale. */
+    lossStreakThreshold: 3,
+    lossStreakExtraDrop: 2,
+    /** Below this morale a player is unhappy: form and training drop, contract talks get harder. */
+    lowThreshold: 35,
+    lowFormPenalty: 1,
+    lowTrainingMultiplier: 0.7,
+    lowWageMultiplier: 1.15,
+  },
+  contracts: {
+    /** Initial contract length in seasons for new players (min and max, inclusive). */
+    initialMinYears: 2,
+    initialMaxYears: 4,
+    /** Contract length offered on renewal, in seasons. */
+    renewalYears: 3,
+    /** Wage multiplier a player asks for after a strong season. */
+    strongSeasonWageMultiplier: 1.25,
+    /** Wage multiplier a player asks for after a normal season. */
+    normalWageMultiplier: 1.05,
+    /** Chance an AI club renews an expiring player instead of releasing them. */
+    aiRenewChance: 0.8,
+    /** AI clubs never release an expiring player when the gender group is this small or smaller. */
+    aiReleaseMinSquadPerGender: 7,
+    /** Matches a player needs for a season to count as a strong season. */
+    strongSeasonMinMatches: 8,
+    /** Average match rating that counts as a strong season. */
+    strongSeasonMinRating: 6.8,
+    /** Goals that count as a strong season. */
+    strongSeasonMinGoals: 10,
   },
   injuries: {
     riskLowFitness: 0.055,

@@ -35,7 +35,7 @@ describe('Club home culture wiring', () => {
     const next = advanceWorldToNextSeason(world, new SeededRng(31), { excludeClubId: 'club-1' });
 
     let checked = 0;
-    for (const club of next.clubs) {
+    for (const club of next.world.clubs) {
       expect(club.culture).toBe(templateCulture(club.name));
       const intake = club.roster.filter((p) => p.id.includes('-intake-s2-'));
       expect(intake.length).toBeGreaterThan(0);
@@ -59,7 +59,7 @@ describe('Club home culture wiring', () => {
     const next = advanceWorldToNextSeason(world, new SeededRng(31), { excludeClubId: 'club-1' });
 
     let checked = 0;
-    for (const club of next.clubs) {
+    for (const club of next.world.clubs) {
       expect(club.culture).toBe(templateCulture(club.name));
       const replacements = club.roster.filter((p) => p.id.includes('-youth-s2-'));
       expect(replacements.length).toBeGreaterThan(0);

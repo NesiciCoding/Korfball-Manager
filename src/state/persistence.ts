@@ -1,8 +1,12 @@
 import type {
+  BoardPromise,
+  BoardRequestRecord,
   Competition,
   DifficultyId,
   InjuryReport,
+  JobOffer,
   LeagueWorld,
+  ManagerCareerRecord,
   MatchEvent,
   PlayerAttributes,
   PlayerMatchStats,
@@ -17,21 +21,26 @@ import {
   CLUB_TEMPLATES,
   TUNING,
   createClubRoster,
+  createManagerCareer,
   defaultBudgetForTier,
   divisionCompetitionId,
+  generateContinentalCup,
   generateCup,
+  generateInternationalClubs,
   generateDoubleRoundRobin,
   generateTransferMarket,
   getBoardCupTarget,
   getLeagueCompetitions,
   leagueFixturePrefix,
   LEAGUE_DEFAULTS,
+  listCompetitionFixtures,
   payCupPrize,
   SECOND_DIVISION_NAME,
   SeededRng,
+  selectContinentalParticipants,
 } from '../engine';
 
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 12;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -67,6 +76,8 @@ export interface RoundReview {
   gateIncome?: number;
   /** Sponsor income for the managed club this round (thousands of euros). */
   sponsorIncome?: number;
+  /** Board promise results when the last round decided the season. */
+  promiseResults?: string[];
 }
 
 export type ThemeId = 'arena' | 'tactical' | 'editorial';
@@ -163,6 +174,18 @@ export interface SaveGameData {
   onboarding?: OnboardingState;
   /** Summary of the last completed round. */
   roundReview?: RoundReview;
+  /** Manager career record and reputation score. */
+  managerCareer?: ManagerCareerRecord;
+  /** Job offers from bigger clubs at the end of the season. */
+  jobOffers?: JobOffer[];
+  /** Board support requests made by the manager, with their outcomes. */
+  boardRequests?: BoardRequestRecord[];
+  /** Promises made to the board and fans. */
+  boardPromises?: BoardPromise[];
+  /** Season in which the request counter applies. */
+  boardRequestsSeason?: number;
+  /** Requests used in the current season. */
+  boardRequestsUsed?: number;
 }
 
 export interface SaveSlotMeta {
@@ -299,13 +322,21 @@ export function migrateSave(save: SaveGameData): SaveGameData {
   });
   const { schedule: _legacySchedule, ...worldWithoutLegacy } = rawWorld;
 
-  const clubs = rawWorld.clubs.map((club) => ({
+  // Save v9 added player contracts. Older saves get varied end seasons from the current season.
+  const currentSeason = rawWorld.seasonNumber ?? 1;
+  const clubs = rawWorld.clubs.map((club, clubIdx) => ({
     ...club,
     budget: club.budget ?? defaultBudgetForTier(club.tier),
     trainingFocus: club.trainingFocus ?? 'balanced',
     facilityLevel: club.facilityLevel ?? 1,
     division: club.division ?? 1,
     culture: club.culture ?? CLUB_TEMPLATES.find((t) => t.name === club.name)?.culture,
+    roster: club.roster.map((player, playerIdx) => ({
+      ...player,
+      contractEnd:
+        player.contractEnd ??
+        currentSeason + TUNING.contracts.initialMinYears - 1 + ((clubIdx + playerIdx) % Math.max(1, TUNING.contracts.initialMaxYears - TUNING.contracts.initialMinYears + 1)),
+    })),
   }));
 
   const world: LeagueWorld = {
@@ -393,6 +424,26 @@ export function migrateSave(save: SaveGameData): SaveGameData {
   const decidedCup = world.competitions.find((c) => c.kind === 'cup');
   if (decidedCup) payCupPrize(world, decidedCup);
 
+  // Save v11 added the Continental Cup and international guest clubs. Older saves
+  // get the guest clubs and, before the first match of a season, a fresh draw.
+  if (!world.internationalClubs || world.internationalClubs.length < 2) {
+    world.internationalClubs = generateInternationalClubs(world.seed);
+  }
+  const seasonStarted =
+    (save.currentRound ?? 1) > 1 || world.competitions.some((c) => listCompetitionFixtures(c).some((f) => f.played));
+  if (!world.competitions.some((c) => c.kind === 'continental_cup') && !seasonStarted) {
+    const leagueRounds = getLeagueCompetitions(world)[0]?.schedule.totalRegularRounds ?? 18;
+    world.competitions.push(
+      generateContinentalCup(
+        selectContinentalParticipants(world),
+        world.internationalClubs.map((c) => c.id),
+        world.seasonNumber,
+        leagueRounds,
+        new SeededRng((world.seed ^ (world.seasonNumber * 49979687)) >>> 0),
+      ),
+    );
+  }
+
   const managedClub = world.clubs.find((c) => c.id === save.managedClubId);
   const migrated: SaveGameData = {
     ...save,
@@ -408,6 +459,20 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     transferMarket: save.transferMarket ?? [],
     seasonPlayerStats: save.seasonPlayerStats ?? {},
     matchSummaries: save.matchSummaries ?? {},
+    // Save v10 added the manager career record, reputation and job offers.
+    managerCareer: save.managerCareer
+      ? { ...save.managerCareer, continentalWins: save.managerCareer.continentalWins ?? 0 }
+      : {
+          ...createManagerCareer(managedClub?.tier ?? 1),
+          seasons: (save.seasonHistory ?? []).length,
+        },
+    jobOffers: save.jobOffers ?? [],
+    boardRequests: save.boardRequests ?? [],
+    boardPromises: save.boardPromises ?? [],
+    boardRequestsSeason: save.boardRequestsSeason ?? world.seasonNumber,
+    boardRequestsUsed:
+      save.boardRequestsUsed ??
+      (save.boardRequests ?? []).filter((r) => r.seasonNumber === world.seasonNumber).length,
     world,
   };
   if (!migrated.transferMarket || migrated.transferMarket.length === 0) {
@@ -488,7 +553,7 @@ export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameD
       rawWorld.competitions.some((c) => c && c.kind === 'league' && c.schedule && Array.isArray(c.schedule.fixtures)) &&
       rawWorld.competitions.every((c) => {
         if (!c) return false;
-        if (c.kind === 'cup') return Boolean(c.cup && Array.isArray(c.cup.rounds));
+        if (c.kind === 'cup' || c.kind === 'continental_cup') return Boolean(c.cup && Array.isArray(c.cup.rounds));
         if (c.kind === 'supercup' || c.kind === 'promotion_playoff') return Boolean(c.fixture);
         return Boolean(c.schedule && Array.isArray(c.schedule.fixtures));
       });
@@ -519,6 +584,12 @@ export function parseImportedSave(jsonText: string): { ok: true; data: SaveGameD
       seasonStartAttributes: parsed.seasonStartAttributes,
       onboarding: parsed.onboarding,
       roundReview: parsed.roundReview,
+      managerCareer: parsed.managerCareer,
+      jobOffers: parsed.jobOffers,
+      boardRequests: parsed.boardRequests,
+      boardPromises: parsed.boardPromises,
+      boardRequestsSeason: parsed.boardRequestsSeason,
+      boardRequestsUsed: parsed.boardRequestsUsed,
     });
     return { ok: true, data: normalized };
   } catch (err) {

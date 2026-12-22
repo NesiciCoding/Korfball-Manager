@@ -7,8 +7,9 @@ import { getDifficulty, TUNING } from '../tuning';
 import { getLeagueCompetitions } from './competitions';
 import { computeStandings } from './standings';
 import { cupTargetLabel, generateCup } from './cup';
+import { generateContinentalCup, selectContinentalParticipants } from './continentalCup';
 import { createSuperCup } from './superCup';
-import { generatePlayer } from '../generator/worldGen';
+import { generateInternationalClubs, generatePlayer } from '../generator/worldGen';
 import type {
   Club,
   Competition,
@@ -138,16 +139,76 @@ function roundWage(value: number): number {
  * scales the same way, so their wage bills fit their smaller gate and sponsor
  * income. One player's wage is rounded to €10; the club bill is rounded to €100.
  */
-export function playerWage(player: Player, division = 1): number {
+function basePlayerWage(player: Player, division = 1): number {
   const e = TUNING.economy;
   const ovr = getOverallRating(player);
   const factor = e.wageDivisionFactor[division] ?? 1;
   return roundWage(Math.max(e.wageMin * factor, (ovr - e.wageOffset) * e.wageRate * factor));
 }
 
+export function playerWage(player: Player, division = 1): number {
+  // An agreed contract wage replaces the formula wage.
+  return player.wage !== undefined ? roundWage(player.wage) : basePlayerWage(player, division);
+}
+
 /** Total wage bill of a club in thousands of euros per round. */
 export function clubWageBill(club: Club): number {
   return roundMoney(club.roster.reduce((sum, p) => sum + playerWage(p, club.division), 0));
+}
+
+/** End season of a player contract. Players without one get the minimum initial length. */
+export function contractEndOf(player: Player, season = 1): number {
+  return player.contractEnd ?? season + TUNING.contracts.initialMinYears - 1;
+}
+
+/** True when the contract ends at or before the given season (the player is free after it). */
+export function isContractExpired(player: Player, season: number): boolean {
+  return player.contractEnd !== undefined && player.contractEnd <= season;
+}
+
+/** Season totals used to judge whether a player had a strong season. */
+export interface PlayerSeasonForm {
+  matches: number;
+  goals: number;
+  assists: number;
+  ratingSum: number;
+}
+
+/** True when a player had a strong season: high average rating or many goals. */
+export function hadStrongSeason(player: Player, stats?: PlayerSeasonForm): boolean {
+  const c = TUNING.contracts;
+  if (stats && stats.matches >= c.strongSeasonMinMatches) {
+    return stats.ratingSum / stats.matches >= c.strongSeasonMinRating || stats.goals >= c.strongSeasonMinGoals;
+  }
+  return player.form >= 60;
+}
+
+/** Wage (thousands of euros per round) a player asks for when renewing. */
+export function renewalWageDemand(player: Player, division = 1, stats?: PlayerSeasonForm): number {
+  const c = TUNING.contracts;
+  const base = basePlayerWage(player, division);
+  const current = player.wage ?? base;
+  const seasonMultiplier = hadStrongSeason(player, stats)
+    ? c.strongSeasonWageMultiplier
+    : c.normalWageMultiplier;
+  // Unhappy players drive a harder bargain.
+  const moraleMultiplier =
+    player.morale < TUNING.morale.lowThreshold ? TUNING.morale.lowWageMultiplier : 1;
+  return Math.max(roundWage(current), roundWage(base * seasonMultiplier * moraleMultiplier));
+}
+
+/** Returns a renewed copy of the player with a new wage and contract end season. */
+export function renewPlayerContract(
+  player: Player,
+  division: number,
+  season: number,
+  stats?: PlayerSeasonForm,
+): Player {
+  return {
+    ...player,
+    wage: renewalWageDemand(player, division, stats),
+    contractEnd: Math.max(contractEndOf(player, season), season + TUNING.contracts.renewalYears - 1),
+  };
 }
 
 /** League finish the board expects from a club this season, based on tier and difficulty. */
@@ -388,9 +449,11 @@ export function assignDivisionTiers(clubs: Club[]): void {
   }
 }
 
-/** Adds a fit copy of a player to a club roster. */
-export function addPlayerToClub(club: Club, player: Player): void {
-  club.roster.push({ ...structuredClone(player), fitness: 100, injuryMatches: 0 });
+/** Adds a fit copy of a player to a club roster. An optional contract end is assigned to the copy. */
+export function addPlayerToClub(club: Club, player: Player, contractEnd?: number): void {
+  const added = { ...structuredClone(player), fitness: 100, injuryMatches: 0 };
+  if (contractEnd !== undefined) added.contractEnd = contractEnd;
+  club.roster.push(added);
 }
 
 function hasGenderRoom(club: Club, gender: Gender): boolean {
@@ -484,7 +547,7 @@ export function runAiFreeAgentSignings(
         .sort((a, b) => getOverallRating(a) - getOverallRating(b))[0];
       if (weakest) buyer.roster = buyer.roster.filter((p) => p.id !== weakest.id);
     }
-    addPlayerToClub(buyer, player);
+    addPlayerToClub(buyer, player, world.seasonNumber + TUNING.contracts.renewalYears - 1);
     open.delete(listing);
   }
   return listings.filter((l) => open.has(l));
@@ -511,10 +574,12 @@ export interface ConditionReport {
 
 /** Weekly training progress for one club (called after every round). */
 export function applyWeeklyTraining(club: Club, rng: SeededRng, report?: ConditionReport): void {
-  const focus = club.trainingFocus ?? 'balanced';
+  const squadFocus = club.trainingFocus ?? 'balanced';
   const g = TUNING.growth;
   for (const p of club.roster) {
     if (p.injuryMatches > 0) continue;
+    // A personal training plan overrides the club focus for this player.
+    const focus = p.trainingFocus ?? squadFocus;
     const ageFactor =
       p.age <= 23
         ? g.weeklyAgeFactorNarrow
@@ -526,7 +591,9 @@ export function applyWeeklyTraining(club: Club, rng: SeededRng, report?: Conditi
     if (ageFactor > 0) {
       const ovr = getOverallRating(p);
       if (ovr < p.potential) {
-        const chance = g.weeklyTrainChance * focusGrowthMultiplier(focus, p.age) * ageFactor;
+        const moraleFactor =
+          p.morale < TUNING.morale.lowThreshold ? TUNING.morale.lowTrainingMultiplier : 1;
+        const chance = g.weeklyTrainChance * focusGrowthMultiplier(focus, p.age) * ageFactor * moraleFactor;
         if (rng.chance(chance)) {
           const keys = focusKeys(focus);
           const key = rng.pick(keys);
@@ -565,6 +632,7 @@ export function applyPostMatchConditions(
 ): void {
   const results = Array.isArray(resultsInput) ? resultsInput : [resultsInput];
   const inj = TUNING.injuries;
+  const moraleCfg = TUNING.morale;
   // Map every player who played this round to their match result and team side.
   const played = new Map<string, { result: MatchResult; side: 'home' | 'away' }>();
   for (const result of results) {
@@ -572,14 +640,43 @@ export function applyPostMatchConditions(
       if (ps.secondsPlayed > 0) played.set(playerId, { result, side: ps.team });
     }
   }
+  // Track consecutive losses per club: a losing run drags team morale down.
+  const clubById = new Map(world.clubs.map((c) => [c.id, c]));
+  const recordOutcome = (clubId: string, outcome: 'win' | 'draw' | 'loss') => {
+    const team = clubById.get(clubId);
+    if (!team) return;
+    team.lossStreak = outcome === 'loss' ? (team.lossStreak ?? 0) + 1 : 0;
+  };
+  for (const result of results) {
+    if (result.homeGoals > result.awayGoals) {
+      recordOutcome(result.homeClubId, 'win');
+      recordOutcome(result.awayClubId, 'loss');
+    } else if (result.awayGoals > result.homeGoals) {
+      recordOutcome(result.homeClubId, 'loss');
+      recordOutcome(result.awayClubId, 'win');
+    } else {
+      recordOutcome(result.homeClubId, 'draw');
+      recordOutcome(result.awayClubId, 'draw');
+    }
+  }
 
-  for (const club of world.clubs) {
-    const focus = club.trainingFocus ?? 'balanced';
+  // International guests train and recover like domestic clubs so they stay match-fit
+  // and tired domestic clubs are not punished twice in the Continental Cup.
+  for (const club of [...world.clubs, ...(world.internationalClubs ?? [])]) {
+    const squadFocus = club.trainingFocus ?? 'balanced';
+    // International guest clubs play their own domestic league too, so they do not
+    // get a free rest week between Continental Cup rounds.
+    const isGuestClub = club.division === 0;
 
     for (const p of club.roster) {
+      const focus = p.trainingFocus ?? squadFocus;
       // Recovery between rounds (once per round).
       if (fullRound) {
-        p.fitness = clamp(p.fitness + (focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery), 0, 100);
+        p.fitness = clamp(
+          p.fitness + (isGuestClub ? 0 : focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery),
+          0,
+          100,
+        );
 
         if (p.injuryMatches > 0) {
           p.injuryMatches = Math.max(0, p.injuryMatches - 1);
@@ -601,8 +698,19 @@ export function applyPostMatchConditions(
 
         const ratingDelta = Math.round(clamp((ps.matchRating - 6.5) * 5, -8, 8));
         p.form = Math.round(clamp(p.form + ratingDelta, 20, 95));
-        const didNotLose = side === 'home' ? result.homeGoals >= result.awayGoals : result.awayGoals >= result.homeGoals;
-        p.morale = Math.round(clamp(p.morale + (didNotLose ? 3 : -2) + ratingDelta * 0.4, 15, 98));
+        const teamGoals = side === 'home' ? result.homeGoals : result.awayGoals;
+        const opponentGoals = side === 'home' ? result.awayGoals : result.homeGoals;
+        const won = teamGoals > opponentGoals;
+        const drew = teamGoals === opponentGoals;
+        let moraleDelta = won ? moraleCfg.winGain : drew ? moraleCfg.drawGain : -moraleCfg.lossDrop;
+        if (minutes >= moraleCfg.playingTimeMinutes) moraleDelta += moraleCfg.playingTimeBonus;
+        if (!won && !drew && (club.lossStreak ?? 0) >= moraleCfg.lossStreakThreshold) {
+          moraleDelta -= moraleCfg.lossStreakExtraDrop;
+        }
+        p.morale = Math.round(clamp(p.morale + moraleDelta + ratingDelta * 0.4, moraleCfg.min, moraleCfg.max));
+        if (p.morale < moraleCfg.lowThreshold) {
+          p.form = Math.round(clamp(p.form - moraleCfg.lowFormPenalty, 20, 95));
+        }
 
         const risk =
           p.fitness < inj.lowFitnessBelow
@@ -613,13 +721,20 @@ export function applyPostMatchConditions(
         const injuryRoll = risk * (focus === 'fitness' ? inj.fitnessFocusMultiplier : 1);
         if (rng.chance(injuryRoll)) {
           p.injuryMatches = rng.int(inj.minMatches, inj.maxMatches);
-          p.morale = Math.round(clamp(p.morale - 8, 15, 98));
+          p.morale = Math.round(clamp(p.morale - 8, moraleCfg.min, moraleCfg.max));
           report?.injuries.push({ playerId: p.id, clubId: club.id, matches: p.injuryMatches });
         }
       } else if (fullRound) {
         // Bench players and other clubs drift toward neutral form.
         p.form = Math.round(clamp(p.form + (50 - p.form) * 0.15, 20, 95));
-        p.morale = Math.round(clamp(p.morale + 1, 15, 98));
+        // Good players do not like sitting on the bench; other bench players stay calm.
+        const goodPlayer = getOverallRating(p) >= moraleCfg.benchGoodRating;
+        p.morale = Math.round(
+          clamp(p.morale + (goodPlayer ? -moraleCfg.benchGoodDrop : moraleCfg.benchRecovery), moraleCfg.min, moraleCfg.max),
+        );
+        if (p.morale < moraleCfg.lowThreshold) {
+          p.form = Math.round(clamp(p.form - moraleCfg.lowFormPenalty, 20, 95));
+        }
       }
     }
 
@@ -883,11 +998,13 @@ export function advanceWorldToNextSeason(
   }
 
   const intakeRoles: readonly PlayerRole[] = ['shooter', 'rebounder', 'playmaker', 'allrounder'];
+  const contractsCfg = TUNING.contracts;
+  const releasedListings: TransferListing[] = [];
   const clubs: Club[] = world.clubs.map((club) => {
     const focus = club.trainingFocus ?? 'balanced';
     const roster: Player[] = [];
     club.roster.forEach((p, idx) => {
-      const aged = developForNewSeason(p, focus, rng);
+      const aged = developForNewSeason(p, p.trainingFocus ?? focus, rng);
       if (aged.age >= g.retireAge) {
         // Veteran retires and a youth prospect takes the squad slot.
         const youth = generatePlayer(
@@ -900,11 +1017,49 @@ export function advanceWorldToNextSeason(
           [18, 19],
           club.culture,
         );
+        youth.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
         roster.push(youth);
       } else {
         roster.push(aged);
       }
     });
+
+    // Contracts that end after the season just played: the managed club loses the
+    // player for free, while AI clubs renew or release the player.
+    const nextClubDivision = nextDivision.get(club.id) ?? club.division;
+    const groupRemaining: Record<Gender, number> = {
+      F: roster.filter((p) => p.gender === 'F').length,
+      M: roster.filter((p) => p.gender === 'M').length,
+    };
+    const keptRoster: Player[] = [];
+    for (const p of roster) {
+      if (!isContractExpired(p, world.seasonNumber)) {
+        keptRoster.push(p);
+        continue;
+      }
+      if (club.id === options.excludeClubId) {
+        // The managed club can lose expired players for free, but stays at 5 per gender
+        // so it can always field two vaks. When the group is small, the player stays on a new deal.
+        if (groupRemaining[p.gender] > 5) {
+          releasedListings.push({ player: p, price: playerValue(p) });
+          groupRemaining[p.gender] -= 1;
+          continue;
+        }
+        p.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
+        p.wage = renewalWageDemand(p, nextClubDivision);
+        keptRoster.push(p);
+        continue;
+      }
+      const canRelease = groupRemaining[p.gender] > contractsCfg.aiReleaseMinSquadPerGender;
+      if (!canRelease || rng.chance(contractsCfg.aiRenewChance)) {
+        p.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
+        p.wage = renewalWageDemand(p, nextClubDivision);
+        keptRoster.push(p);
+      } else {
+        releasedListings.push({ player: p, price: playerValue(p) });
+        groupRemaining[p.gender] -= 1;
+      }
+    }
 
     let budget = roundMoney(
       (club.budget ?? defaultBudgetForTier(club.tier)) +
@@ -923,8 +1078,8 @@ export function advanceWorldToNextSeason(
     }
     const rebuilt: Club = {
       ...club,
-      division: nextDivision.get(club.id) ?? club.division,
-      roster,
+      division: nextClubDivision,
+      roster: keptRoster,
       facilityLevel: level,
       budget,
     };
@@ -950,6 +1105,7 @@ export function advanceWorldToNextSeason(
         [16, 18],
         club.culture,
       );
+      youth.contractEnd = nextSeason + contractsCfg.renewalYears - 1;
       const sameGender = rebuilt.roster.filter((p) => p.gender === gender);
       if (sameGender.length < 8) {
         rebuilt.roster.push(youth);
@@ -966,9 +1122,11 @@ export function advanceWorldToNextSeason(
   // listings that are left are on the market for the manager.
   const nextWorld: LeagueWorld = { ...world, seasonNumber: nextSeason, clubs };
   const marketRng = new SeededRng((world.seed ^ (nextSeason * 104729)) >>> 0);
+  // Released players join the new season market for the manager (and AI clubs).
+  const marketListings = [...generateTransferMarket(nextWorld, marketRng), ...releasedListings];
   const transferMarket = runAiFreeAgentSignings(
     nextWorld,
-    generateTransferMarket(nextWorld, marketRng),
+    marketListings,
     marketRng,
     options.excludeClubId,
   );
@@ -976,6 +1134,9 @@ export function advanceWorldToNextSeason(
   for (const club of clubs) club.defaultTactics = buildDefaultTactics(club.roster);
   // Strength tier follows the squad strength inside the new division.
   assignDivisionTiers(clubs);
+
+  // Continental Cup qualifiers come from the season that just finished.
+  const continentalParticipants = selectContinentalParticipants(world);
 
   // New round-robin schedule for every division, built from the new division members.
   const competitions: Competition[] = [];
@@ -1001,11 +1162,27 @@ export function advanceWorldToNextSeason(
   const superCup = createSuperCup(leagueChampionId, cupWinnerId, nextSeason);
   if (superCup) competitions.push(superCup);
 
+  // New Continental Cup draw for the best domestic clubs and international guests.
+  const internationalClubs =
+    world.internationalClubs && world.internationalClubs.length >= 2
+      ? world.internationalClubs
+      : generateInternationalClubs(world.seed);
+  competitions.push(
+    generateContinentalCup(
+      continentalParticipants,
+      internationalClubs.map((c) => c.id),
+      nextSeason,
+      leagueRounds,
+      new SeededRng((world.seed ^ (nextSeason * 49979687)) >>> 0),
+    ),
+  );
+
   return {
     world: {
       ...world,
       seasonNumber: nextSeason,
       clubs,
+      internationalClubs,
       competitions,
     },
     transferMarket,
