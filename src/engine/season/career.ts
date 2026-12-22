@@ -1,4 +1,5 @@
 import { applyFanResult, merchandiseIncome, seasonTicketIncome } from './fans';
+import { practisePlays } from '../match/playbook';
 import { coachingTraining } from './profile';
 import { preparationInjuryMultiplier, preparationOf, preparationRecovery, scoutingCost } from '../preparation';
 import { practiseTactics } from '../familiarity';
@@ -167,7 +168,7 @@ export function ensureClubAvailable(club: Club): void {
     const healthy = (gender: Gender) =>
       club.roster.filter((p) => p.gender === gender && p.injuryMatches === 0).length;
     if (healthy('M') >= 4 && healthy('F') >= 4) {
-      club.defaultTactics = buildDefaultTactics(club.roster);
+      club.defaultTactics = buildDefaultTactics(club.roster, club.defaultTactics);
     }
   }
 }
@@ -825,6 +826,9 @@ export function applyPostMatchConditions(
   for (const club of [...world.clubs, ...(world.internationalClubs ?? [])]) {
     if (results.some((r) => r.homeClubId === club.id || r.awayClubId === club.id)) {
       practiseTactics(club, club.defaultTactics, TUNING.familiarity.matchGain);
+      if (preparationOf(club) === 'set_pieces') {
+        practisePlays(club, club.defaultTactics, TUNING.playbook.drillGain);
+      }
     }
     const venue = venueEffects(club);
     const sky = weatherEffects(club, weather);
@@ -1361,7 +1365,7 @@ export function advanceWorldToNextSeason(
     options.excludeClubId,
   );
   // Build tactics again, because AI signings can change a roster.
-  for (const club of clubs) club.defaultTactics = buildDefaultTactics(club.roster);
+  for (const club of clubs) club.defaultTactics = buildDefaultTactics(club.roster, club.defaultTactics);
   // Strength tier follows the squad strength inside the new division.
   assignDivisionTiers(clubs);
 

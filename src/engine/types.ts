@@ -294,6 +294,34 @@ export interface VakTactics {
   attackStyle: AttackStyle;
   defenseStyle: DefenseStyle;
   preferredFreePass: FreePassPlay;
+  /** Designed plays this vak runs, at most three. */
+  plays?: Array<{ id: string; weight: number }>;
+}
+
+/** A position relative to the korf: metres towards the centre line, and sideways. */
+export interface PlaySpot {
+  towards: number;
+  side: number;
+}
+
+export interface PlayStep {
+  spots: [PlaySpot, PlaySpot, PlaySpot, PlaySpot];
+  /** Slot of the ball carrier. */
+  ball: number;
+}
+
+export interface Play {
+  id: string;
+  name: string;
+  steps: PlayStep[];
+}
+
+export interface PlayMatchStats {
+  id: string;
+  name: string;
+  called: number;
+  freeShots: number;
+  goals: number;
 }
 
 export interface TeamTactics {
@@ -307,6 +335,8 @@ export interface TeamTactics {
    * for any unassigned defender.
    */
   matchups: Record<string, string>;
+  /** Designed plays. Missing in older saves. */
+  playbook?: Play[];
 }
 
 export interface Vec2 {
@@ -489,6 +519,8 @@ export interface MatchOptions {
   /** Enable automatic fatigue/tactical substitutions by team AI (default true). */
   autoSubsHome?: boolean;
   autoSubsAway?: boolean;
+  /** Play testing: opponents do not learn to read a repeated play. */
+  testingPlays?: boolean;
 }
 
 export interface MatchResult {
@@ -505,6 +537,7 @@ export interface MatchResult {
     away: TeamMatchStats;
   };
   playerStats: Record<string, PlayerMatchStats>;
+  playStats?: { home: PlayMatchStats[]; away: PlayMatchStats[] };
   events: MatchEvent[];
   frames: MatchFrame[];
 }

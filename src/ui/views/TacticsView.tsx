@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PlaybookEditor } from '../components/PlaybookEditor';
 import { SLIDER_HINTS } from '../sliderHints';
 import {
   tacticalFamiliarity,
@@ -132,7 +133,7 @@ export function TacticsView() {
   };
 
   const handleAutoOptimize = () => {
-    const auto = buildDefaultTactics(club.roster);
+    const auto = buildDefaultTactics(club.roster, draft ?? club.defaultTactics);
     setDraft(auto);
     setDirty(true);
     setPickedSlot(null);
@@ -493,6 +494,17 @@ export function TacticsView() {
           </div>
         </section>
       </div>
+
+      <PlaybookEditor
+        key={club.id}
+        club={club}
+        opponent={oppClub}
+        draft={draft}
+        onChange={(next) => {
+          setDraft(next);
+          setDirty(true);
+        }}
+      />
 
       {/* Optional Same-Gender Opponent Matchups */}
       {oppClub && (

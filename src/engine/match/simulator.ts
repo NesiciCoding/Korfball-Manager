@@ -1,4 +1,6 @@
 import { venueEffects } from '../season/venue';
+import { TUNING } from '../tuning';
+import { playSharpness, playSlots, spotPosition, vakPlays } from './playbook';
 import { coachingShotEdge } from '../season/profile';
 import { setPieceEdge } from '../preparation';
 import { familiarityEdge } from '../familiarity';
@@ -19,6 +21,9 @@ import type {
   SpatialPlayerState,
   SubstitutionRequest,
   TeamMatchStats,
+  DefenseStyle,
+  Play,
+  PlayMatchStats,
   TeamTactics,
   VakId,
   Vec2,
@@ -122,6 +127,7 @@ function cloneTactics(t: TeamTactics): TeamTactics {
       vak2: { ...t.vakTactics.vak2 },
     },
     sliders: { ...t.sliders },
+    playbook: t.playbook ? structuredClone(t.playbook) : undefined,
     matchups: { ...t.matchups },
   };
 }
@@ -185,6 +191,13 @@ export class KorfballMatchSimulator {
   private timeoutRemaining = 0;
   private timeoutTeam: TeamSide | null = null;
   private resumePhaseAfterTimeout: MatchPhase = 'open_play';
+  /** The designed play being run by the attacking team, if any. */
+  private playRun: { team: TeamSide; vak: VakId; play: Play; step: number; seconds: number } | null = null;
+  /** True once this possession has decided whether to run a play. */
+  private playDecided = false;
+  private readonly calledPlay: Record<TeamSide, string | null> = { home: null, away: null };
+  private readonly playStats: Record<TeamSide, Record<string, PlayMatchStats>> = { home: {}, away: {} };
+  private readonly testingPlays: boolean;
   /** Second when the AI team last called a timeout or changed tactics. */
   private lastAiAdaptSecond = -1000;
 
@@ -197,7 +210,9 @@ export class KorfballMatchSimulator {
   ) {
     this.homeClub = homeClub;
     this.awayClub = awayClub;
+    this.testingPlays = options.testingPlays ?? false;
     this.options = {
+      testingPlays: this.testingPlays,
       seed: options.seed,
       allowDraw: options.allowDraw ?? true,
       recordFrames: options.recordFrames ?? false,
@@ -455,6 +470,7 @@ export class KorfballMatchSimulator {
     };
     this.tactics[team].sliders = { ...next.sliders };
     this.tactics[team].matchups = { ...next.matchups };
+    this.tactics[team].playbook = next.playbook ? structuredClone(next.playbook) : undefined;
     this.rebuildMatchups();
   }
 
@@ -617,7 +633,21 @@ export class KorfballMatchSimulator {
   }
 
   /** Returns a read-only view of current events, stats, and active lineups for live coaching. */
+  /** Calls a play for the team's next attack (or this one, if no play is running). */
+  public callPlay(team: TeamSide, playId: string | null): void {
+    this.calledPlay[team] = playId;
+    if (playId && this.activeAttackingTeam === team && !this.playRun) this.playDecided = false;
+  }
+
+  private getPlayStats(): { home: PlayMatchStats[]; away: PlayMatchStats[] } {
+    const copy = (side: TeamSide) => Object.values(this.playStats[side]).map((s) => ({ ...s }));
+    return { home: copy('home'), away: copy('away') };
+  }
+
   public getLiveState(): {
+    playStats: { home: PlayMatchStats[]; away: PlayMatchStats[] };
+    runningPlay: { team: TeamSide; name: string } | null;
+    calledPlay: Record<TeamSide, string | null>;
     second: number;
     half: 1 | 2 | 3;
     phase: MatchPhase;
@@ -651,6 +681,9 @@ export class KorfballMatchSimulator {
       }
     }
     return {
+      playStats: this.getPlayStats(),
+      runningPlay: this.playRun ? { team: this.playRun.team, name: this.playRun.play.name } : null,
+      calledPlay: { ...this.calledPlay },
       second: this.second,
       half: this.half,
       phase: this.phase,
@@ -674,6 +707,11 @@ export class KorfballMatchSimulator {
   /** Runs a single second of the match. Returns true while match is still ongoing. */
   public step(): boolean {
     if (this.phase === 'finished') return false;
+    // Any stoppage or change of possession ends the running play.
+    if (this.phase !== 'open_play' && this.phase !== 'timeout') {
+      this.playRun = null;
+      this.playDecided = false;
+    }
 
     // Timeout stoppage: the match clock is frozen while the 1-minute timer runs down.
     if (this.phase === 'timeout') {
@@ -887,14 +925,9 @@ export class KorfballMatchSimulator {
         const speed =
           BALANCE.PLAYER_BASE_SPEED *
           (0.8 + (effAttr(entry.attributes.pace, a.stamina, entry.form) / 100) * 0.45);
-        const target = getAttackAnchorPosition(
-          zone,
-          a.role,
-          idx,
-          attStyle,
-          phaseTime + idx * 2.1,
-          this.ball.holderId === a.playerId,
-        );
+        const target =
+          this.playTarget(attTeam, attVak, zone, a.playerId) ??
+          getAttackAnchorPosition(zone, a.role, idx, attStyle, phaseTime + idx * 2.1, this.ball.holderId === a.playerId);
         // Add subtle organic cutting jitter so players never lock rigidly.
         const jitterX = this.rng.range(-0.35, 0.35);
         const jitterY = this.rng.range(-0.35, 0.35);
@@ -942,6 +975,107 @@ export class KorfballMatchSimulator {
         }
       }
     }
+  }
+
+  private playSlotStates(team: TeamSide, vak: VakId): SpatialPlayerState[] {
+    return playSlots(this.getVakStates(team, vak));
+  }
+
+  /** Where a player should go in the running play; new plays are run loosely. */
+  private playTarget(team: TeamSide, vak: VakId, zone: ZoneSide, playerId: string): Vec2 | null {
+    const run = this.playRun;
+    if (!run || run.team !== team || run.vak !== vak || team !== this.activeAttackingTeam) return null;
+    const slot = this.playSlotStates(team, vak).findIndex((s) => s.playerId === playerId);
+    const spot = run.play.steps[run.step]!.spots[slot];
+    if (!spot) return null;
+    const spread = TUNING.playbook.newPlaySpread * (1 - playSharpness(this.getClub(team), run.play.id));
+    // Fixed offset per player and step, so a loose play is off target without shaking.
+    const angle = slot * 2.4 + run.step * 1.7;
+    return spotPosition(zone, {
+      towards: spot.towards + Math.cos(angle) * spread,
+      side: spot.side + Math.sin(angle) * spread,
+    });
+  }
+
+  private choosePlay(team: TeamSide, vak: VakId): void {
+    if (this.playDecided) return;
+    this.playDecided = true;
+    const tactics = this.tactics[team];
+    const options = vakPlays(tactics, tactics.vakTactics[vak]);
+    let play = tactics.playbook?.find((p) => p.id === this.calledPlay[team] && p.steps.length > 0);
+    this.calledPlay[team] = null;
+    if (!play) {
+      if (options.length === 0) return;
+      const weights = options.map((o) => o.weight);
+      const chance = Math.min(
+        TUNING.playbook.maxCallChance,
+        weights.reduce((a, b) => a + b, 0) * TUNING.playbook.callChance,
+      );
+      if (!this.rng.chance(chance)) return;
+      play = this.rng.weightedPick(options, weights).play;
+    }
+    this.playRun = { team, vak, play, step: 0, seconds: 0 };
+    const stats = (this.playStats[team][play.id] ??= {
+      id: play.id,
+      name: play.name,
+      called: 0,
+      freeShots: 0,
+      goals: 0,
+    });
+    stats.called++;
+  }
+
+  /** How much a defence has learnt to read a play that keeps coming back. */
+  private playRead(team: TeamSide, playId: string): number {
+    if (this.testingPlays) return 0;
+    const c = TUNING.playbook;
+    const calls = this.playStats[team][playId]?.called ?? 0;
+    return Math.min(c.readMax, Math.max(0, calls - c.readAfter) * c.readPerCall);
+  }
+
+  /** Runs one second of the play. Returns false when the players go back to free play. */
+  private stepPlay(holder: SpatialPlayerState, korf: Vec2, zone: ZoneSide): boolean {
+    const run = this.playRun!;
+    const { team, vak } = run;
+    const attackers = this.playSlotStates(team, vak);
+    const step = run.play.steps[run.step]!;
+    const carrier = attackers[step.ball];
+    if (!carrier || this.ball.shotClock <= 3) {
+      this.playRun = null;
+      return false;
+    }
+    const defTeam = this.getActiveDefendingTeam();
+    const defVak = this.getDefendVak(defTeam);
+    if (holder.playerId !== carrier.playerId) {
+      if (this.passCooldown === 0) this.attemptPass(holder, team, vak, defTeam, defVak, carrier);
+      return true;
+    }
+    run.seconds++;
+    const arrived = attackers.every((a) => {
+      const target = this.playTarget(team, vak, zone, a.playerId);
+      return !target || dist(a, target) < 1.5;
+    });
+    if (!arrived && run.seconds < TUNING.playbook.maxStepSeconds) return true;
+    if (run.step < run.play.steps.length - 1) {
+      run.step++;
+      run.seconds = 0;
+      return true;
+    }
+
+    // The scripted shot: only taken when the shooter is free.
+    const defState = this.getDefenderForAttacker(holder.playerId);
+    const defPlayer = defState ? this.playersById.get(defState.playerId)!.player : undefined;
+    const read = this.playRead(team, run.play.id);
+    const reach = getDefenseStyleModifiers(this.tactics[defTeam].vakTactics[defVak].defenseStyle).reachBonus + read;
+    const defended = defState && defPlayer ? this.checkShotDefended(holder, defState, defPlayer, korf, reach) : false;
+    this.playRun = null;
+    if (defended && !this.rng.chance(clamp(0.28 - read, 0, 1))) return false;
+    const stats = this.playStats[team][run.play.id]!;
+    stats.freeShots++;
+    const before = team === 'home' ? this.homeGoals : this.awayGoals;
+    this.attemptShot(holder, defState, true, korf, zone);
+    if ((team === 'home' ? this.homeGoals : this.awayGoals) > before) stats.goals++;
+    return true;
   }
 
   private stepOpenPlay(): void {
@@ -1036,6 +1170,10 @@ export class KorfballMatchSimulator {
       return;
     }
 
+    this.choosePlay(attTeam, attVak);
+    if (this.playRun && (this.playRun.team !== attTeam || this.playRun.vak !== attVak)) this.playRun = null;
+    if (this.playRun && this.stepPlay(holder, korf, zone)) return;
+
     // 2. Determine whether holder has a legal open shot vs. actively defended shot.
     const isDefendedGeom = defState && defPlayer ? this.checkShotDefended(holder, defState, defPlayer, korf, defMod.reachBonus) : false;
     const freeLookBonus =
@@ -1124,6 +1262,7 @@ export class KorfballMatchSimulator {
     attVak: VakId,
     defTeam: TeamSide,
     defVak: VakId,
+    to?: SpatialPlayerState,
   ): void {
     const mates = this.getVakStates(attTeam, attVak).filter((m) => m.playerId !== passer.playerId);
     if (mates.length === 0) return;
@@ -1142,7 +1281,7 @@ export class KorfballMatchSimulator {
       const rolePref = m.role === 'shooter' ? 1.35 : m.role === 'playmaker' ? 1.15 : m.role === 'allrounder' ? 1.0 : 0.72;
       return openness * rolePref;
     });
-    const receiver = this.rng.weightedPick(mates, weights);
+    const receiver = to ?? this.rng.weightedPick(mates, weights);
 
     const passerPlayer = this.playersById.get(passer.playerId)!.player;
     const recvDef = this.getDefenderForAttacker(receiver.playerId);
@@ -1786,6 +1925,7 @@ export class KorfballMatchSimulator {
         away: this.teamStats.away,
       },
       playerStats: this.playerStats,
+      playStats: this.getPlayStats(),
       events: this.events,
       frames: this.frames,
     };
@@ -1818,7 +1958,7 @@ function ensureValidTactics(club: Club, tactics: TeamTactics | undefined): TeamT
   const healthy = club.roster.filter((p) => p.injuryMatches === 0);
   const males = healthy.filter((p) => p.gender === 'M').length;
   const females = healthy.filter((p) => p.gender === 'F').length;
-  if (males >= 4 && females >= 4) return buildDefaultTactics(club.roster);
+  if (males >= 4 && females >= 4) return buildDefaultTactics(club.roster, candidate);
   return candidate;
 }
 
@@ -1838,4 +1978,30 @@ export function simulateMatch(
     ensureValidTactics(awayClub, awayTactics),
   );
   return sim.runToCompletion();
+}
+
+export interface PlayTestRow {
+  defense: DefenseStyle;
+  called: number;
+  freeShots: number;
+  goals: number;
+}
+
+/** Tries a play in quick matches against each defence style. */
+export function testPlay(play: Play, club: Club, opponent: Club, matches = 4): PlayTestRow[] {
+  const attack = cloneTactics(ensureValidTactics(club, undefined));
+  attack.playbook = [play];
+  for (const vak of ['vak1', 'vak2'] as VakId[]) attack.vakTactics[vak].plays = [{ id: play.id, weight: 3 }];
+  return (['standard', 'front', 'zone_switch'] as DefenseStyle[]).map((defense) => {
+    const defence = cloneTactics(ensureValidTactics(opponent, undefined));
+    for (const vak of ['vak1', 'vak2'] as VakId[]) defence.vakTactics[vak].defenseStyle = defense;
+    const row: PlayTestRow = { defense, called: 0, freeShots: 0, goals: 0 };
+    for (let seed = 1; seed <= matches; seed++) {
+      const stats = simulateMatch(club, opponent, { seed, testingPlays: true }, attack, defence).playStats?.home[0];
+      row.called += stats?.called ?? 0;
+      row.freeShots += stats?.freeShots ?? 0;
+      row.goals += stats?.goals ?? 0;
+    }
+    return row;
+  });
 }

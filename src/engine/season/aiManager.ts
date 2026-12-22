@@ -67,7 +67,8 @@ function chooseFreePassPlay(attackStyle: AttackStyle, players: readonly Player[]
  * Builds optimal, legal (strict 2M + 2F per vak) starting tactics for a club roster.
  * Balances both vaks so neither division is a glaring liability on swaps.
  */
-export function buildDefaultTactics(roster: readonly Player[]): TeamTactics {
+/** Picks a fresh line-up. Designed plays and where they are used carry over from `previous`. */
+export function buildDefaultTactics(roster: readonly Player[], previous?: TeamTactics): TeamTactics {
   const healthy = roster.filter((p) => p.injuryMatches === 0);
   const males = healthy
     .filter((p) => p.gender === 'M')
@@ -118,6 +119,10 @@ export function buildDefaultTactics(roster: readonly Player[]): TeamTactics {
     },
   };
 
+  for (const vak of ['vak1', 'vak2'] as const) {
+    const plays = previous?.vakTactics[vak].plays;
+    if (plays) vakTactics[vak] = { ...vakTactics[vak], plays };
+  }
   return {
     vak1,
     vak2,
@@ -129,5 +134,6 @@ export function buildDefaultTactics(roster: readonly Player[]): TeamTactics {
       riskTolerance: Math.round(Math.min(72, Math.max(28, avgPass * 0.82))),
     },
     matchups: {},
+    ...(previous?.playbook ? { playbook: previous.playbook } : {}),
   };
 }
