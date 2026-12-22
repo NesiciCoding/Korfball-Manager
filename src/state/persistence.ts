@@ -40,7 +40,7 @@ import {
   selectContinentalParticipants,
 } from '../engine';
 
-export const SAVE_VERSION = 12;
+export const SAVE_VERSION = 13;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -78,6 +78,20 @@ export interface RoundReview {
   sponsorIncome?: number;
   /** Board promise results when the last round decided the season. */
   promiseResults?: string[];
+  /** Match income (home/away) for the managed club this round (thousands of euros). */
+  matchIncome?: number;
+  /** Facility upkeep paid by the managed club this round (thousands of euros). */
+  upkeep?: number;
+  /** Sponsor deal target results when the last round decided the season. */
+  sponsorDealResults?: Array<{
+    slot: string;
+    sponsorName: string;
+    label: string;
+    met: boolean;
+    amount: number;
+  }>;
+  /** Net sponsor deal bonus (bonuses minus cuts) for the managed club. */
+  sponsorDealNet?: number;
 }
 
 export type ThemeId = 'arena' | 'tactical' | 'editorial';
@@ -331,6 +345,8 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     facilityLevel: club.facilityLevel ?? 1,
     division: club.division ?? 1,
     culture: club.culture ?? CLUB_TEMPLATES.find((t) => t.name === club.name)?.culture,
+    ticketPriceId: club.ticketPriceId ?? 'standard',
+    sponsorDeals: club.sponsorDeals ?? [],
     roster: club.roster.map((player, playerIdx) => ({
       ...player,
       contractEnd:

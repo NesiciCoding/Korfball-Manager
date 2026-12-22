@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react';
 import { useGameStore, type NavTab } from './state/gameStore';
 import { AppShell } from './ui/layout/AppShell';
 import { DashboardView } from './ui/views/DashboardView';
+import { FinanceView } from './ui/views/FinanceView';
 import { HelpView } from './ui/views/HelpView';
 import { HistoryView } from './ui/views/HistoryView';
 import { LeagueView } from './ui/views/LeagueView';
@@ -19,6 +20,7 @@ const VIEWS: Record<NavTab, () => ReactNode> = {
   tactics: () => <TacticsView />,
   match: () => <MatchDayView />,
   transfers: () => <TransfersView />,
+  finances: () => <FinanceView />,
   league: () => <LeagueView />,
   history: () => <HistoryView />,
   help: () => <HelpView />,

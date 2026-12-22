@@ -13,8 +13,12 @@ import {
   buildDefaultTactics,
   canRequestBoardSupport,
   clamp,
+  SPONSOR_SLOT_LABELS,
   createBoardPromise,
+  cupReachedRound,
   evaluateBoardPromises,
+  evaluateSponsorDeals,
+  generateSponsorOffers,
   hasActiveBoardPromise,
   resolveBoardRequest,
   TRAINING_OPTIONS,
@@ -70,6 +74,7 @@ import type {
   BoardPromise,
   BoardPromiseKind,
   BoardRequestKind,
+  TicketPriceId,
   Club,
   ConditionReport,
   DifficultyId,
@@ -112,6 +117,7 @@ export type NavTab =
   | 'tactics'
   | 'match'
   | 'transfers'
+  | 'finances'
   | 'league'
   | 'history'
   | 'help'
@@ -311,6 +317,10 @@ interface GameStoreState {
     kind: BoardPromiseKind,
     options?: { targetRound?: number; targetMatches?: number },
   ) => Promise<{ ok: boolean; message: string }>;
+  /** Signs one sponsor offer into its slot for the current season. */
+  chooseSponsorDeal: (offerId: string) => Promise<{ ok: boolean; message: string }>;
+  /** Sets the home match ticket price setting. */
+  setTicketPrice: (ticketPriceId: TicketPriceId) => Promise<{ ok: boolean; message: string }>;
   /** Takes a new job at a lower club after the board has sacked the manager. */
   takeJobAtClub: (clubId: string) => Promise<void>;
   /** Accepts an end-of-season job offer from a bigger club. */
@@ -385,7 +395,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const world = generateLeagueWorld(worldSeed);
     const difficulty: DifficultyId = chosenDifficulty ?? 'normal';
     // Difficulty changes the starting budget of every club.
-    world.clubs = world.clubs.map((c) => ({ ...c, budget: startingBudgetForTier(c.tier, difficulty) }));
+    world.clubs = world.clubs.map((c) => ({
+      ...c,
+      budget: startingBudgetForTier(c.tier, difficulty),
+      ticketPriceId: 'standard' as const,
+      sponsorDeals: [],
+    }));
     const chosenClub = world.clubs.find((c) => c.id === clubId) ?? world.clubs[0]!;
     const id = `save-${Date.now()}`;
     const save: SaveGameData = {
@@ -780,6 +795,67 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return { ok: true, message };
   },
 
+  chooseSponsorDeal: async (offerId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const season = save.world.seasonNumber;
+    const offers = generateSponsorOffers(club, save.world.seed, season);
+    const offer = offers.find((o) => o.id === offerId);
+    if (!offer) return { ok: false, message: 'That sponsor offer is no longer available.' };
+    const nextDeal = {
+      seasonNumber: season,
+      slot: offer.slot,
+      sponsorName: offer.sponsorName,
+      basePerRound: offer.basePerRound,
+      target: { ...offer.target },
+      bonus: offer.bonus,
+      penalty: offer.penalty,
+    };
+    const nextDeals = [
+      ...(club.sponsorDeals ?? []).filter(
+        (d) => !(d.seasonNumber === season && d.slot === offer.slot),
+      ),
+      nextDeal,
+    ];
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id ? { ...c, sponsorDeals: nextDeals } : c,
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Signed ${offer.sponsorName} as ${SPONSOR_SLOT_LABELS[offer.slot].toLowerCase()}: €${offer.basePerRound}k per round, target ${offer.target.label}.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  setTicketPrice: async (ticketPriceId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id ? { ...c, ticketPriceId } : c,
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Ticket price set to ${ticketPriceId}.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
   takeJobAtClub: async (clubId) => {
     const save = get().activeSave;
     if (!save) return;
@@ -890,9 +966,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const rng = new SeededRng((save.world.seed ^ (save.world.seasonNumber * 7919)) >>> 0);
     // The rollover includes AI clubs signing free agents; the market that is
     // left over is for the manager.
-    const { world: nextWorld, transferMarket: market } = advanceWorldToNextSeason(save.world, rng, {
+    const { world: rolledWorld, transferMarket: market } = advanceWorldToNextSeason(save.world, rng, {
       excludeClubId: save.managedClubId,
     });
+    // Sponsor deals last one season; fresh offers appear in the new season.
+    const nextWorld = {
+      ...rolledWorld,
+      clubs: rolledWorld.clubs.map((c) =>
+        c.id === save.managedClubId ? { ...c, sponsorDeals: [] } : c,
+      ),
+    };
     const nextManagedClub = nextWorld.clubs.find((c) => c.id === save.managedClubId);
     const updatedSave: SaveGameData = {
       ...save,
@@ -1301,6 +1384,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const managedAttendance = economy.attendanceByClub[managedId] ?? 0;
     const managedGateIncome = economy.gateByClub[managedId] ?? 0;
     const managedSponsorIncome = economy.sponsorByClub[managedId] ?? 0;
+    const managedMatchIncome = economy.matchIncomeByClub[managedId] ?? 0;
+    const managedUpkeep = economy.upkeepByClub[managedId] ?? 0;
 
     // Record season history, awards and prize money once the managed division
     // is decided (Grand Final in Division 1, final table in lower divisions).
@@ -1309,6 +1394,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let sackedAfterSeason: boolean | undefined;
     let nextBoardPromises: BoardPromise[] = save.boardPromises ?? [];
     let boardPromiseResults: string[] | undefined;
+    let sponsorDealResults: SeasonHistoryEntry['managedSponsorDeals'];
+    let sponsorDealNet: number | undefined;
     const leagueCompsNow = getLeagueCompetitions(world);
     const managedDivision = managedClub?.division ?? 1;
     const standingsByDivision = new Map(
@@ -1407,6 +1494,31 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             ? { ...c, budget: roundMoney((c.budget ?? defaultBudgetForTier(c.tier)) + sponsorBonus) }
             : c,
         );
+      }
+      // Sponsor deal targets: pay bonuses and apply cuts at season end.
+      const dealClub = managedClub ?? world.clubs.find((c) => c.id === managedId);
+      const dealEval = dealClub
+        ? evaluateSponsorDeals(dealClub, {
+            seasonNumber: world.seasonNumber,
+            leaguePosition: managedPosition,
+            cupReachedRound: cupReachedRound(cupNow, managedId),
+          })
+        : undefined;
+      if (dealEval && dealEval.results.length > 0) {
+        sponsorDealResults = dealEval.results;
+        sponsorDealNet = dealEval.totalChange;
+        if (dealEval.totalChange !== 0) {
+          world.clubs = world.clubs.map((c) =>
+            c.id === managedId
+              ? {
+                  ...c,
+                  budget: roundMoney(
+                    Math.max(0, (c.budget ?? defaultBudgetForTier(c.tier)) + dealEval.totalChange),
+                  ),
+                }
+              : c,
+          );
+        }
       }
       // Board promises: keeping raises confidence, failing lowers it.
       const promiseEval = evaluateBoardPromises(nextBoardPromises, {
@@ -1528,6 +1640,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         managedTopScorer,
         managedPromoted,
         managedRelegated,
+        managedSponsorDeals: sponsorDealResults,
+        managedSponsorDealNet: sponsorDealNet,
       });
       // Prize money by final league position for every division.
       for (const comp of leagueCompsNow) {
@@ -1599,6 +1713,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       budgetAfter: finalManagedClub?.budget ?? 0,
       boardTargetPosition: reviewTarget,
       promiseResults: boardPromiseResults,
+      matchIncome: managedMatchIncome,
+      upkeep: managedUpkeep,
+      sponsorDealResults,
+      sponsorDealNet,
     };
 
     const updatedSave: SaveGameData = {

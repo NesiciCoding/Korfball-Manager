@@ -97,6 +97,18 @@ export const TUNING = {
     youthIntakeQualityUpFromLevel: 5,
     youthIntakeQualityDownBelowLevel: 2,
   },
+  finance: {
+    /** Facility upkeep per level above 1 (thousands of euros per round). */
+    facilityUpkeepPerLevel: 0.15,
+    /** Lower-division sponsor deals are scaled by this factor. */
+    secondDivisionFactor: 0.7,
+    /** Sponsor deal templates per slot. */
+    slots: {
+      main: { kind: 'league_position', basePerRoundMin: 0.4, basePerRoundMax: 0.8, bonusMin: 10, bonusMax: 16, penalty: 5 },
+      shirt: { kind: 'cup_round', basePerRoundMin: 0.2, basePerRoundMax: 0.45, bonusMin: 6, bonusMax: 10, penalty: 3 },
+      naming: { kind: 'league_position', basePerRoundMin: 0.25, basePerRoundMax: 0.55, bonusMin: 7, bonusMax: 12, penalty: 4 },
+    } as Record<string, { kind: 'league_position' | 'cup_round'; basePerRoundMin: number; basePerRoundMax: number; bonusMin: number; bonusMax: number; penalty: number }>,
+  },
   board: {
     /** League finish the board expects from a club of each strength tier (1 = underdog). */
     expectedPositionByTier: { 1: 9, 2: 7, 3: 5, 4: 3, 5: 1 } as Record<number, number>,
