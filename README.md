@@ -2,6 +2,10 @@
 
 Korfball Manager is a browser game about managing an indoor korfball club. You take charge of one of 20 clubs in two divisions, the **Lowlands Premier League** and the **Lowlands Eerste Divisie**, and lead the club through league seasons, the National Cup and the Super Cup.
 
+## Play now
+
+Play the latest build in your browser on GitHub Pages: <https://nesicicoding.github.io/Korfball-Manager/>
+
 The match engine simulates indoor korfball on an official 40 × 20 m court with IKF-style rules: two halves of 25 minutes, 2 male and 2 female players per vak, 2-goal swaps, a 25-second shot clock, free passes, penalties and substitutions. You can watch a live match in the broadcast view or quick-sim a round.
 
 ## Features
@@ -19,6 +23,8 @@ The match engine simulates indoor korfball on an official 40 × 20 m court with 
 - **Themes.** Three visual themes (Warm Indoor Arena, Sleek Tactical Dark Room, Crisp Editorial Daylight), table density options and a gender symbol option.
 
 ## Getting started
+
+## Run locally
 
 You need Node.js 20 or newer (tested on Node 22) and npm.
 
