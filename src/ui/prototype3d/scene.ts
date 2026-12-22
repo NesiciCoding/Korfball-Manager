@@ -14,7 +14,13 @@ export interface Metrics {
   goals: number;
 }
 
-export function createMatchScene(host: HTMLElement, quality: Quality, onMetrics: (m: Metrics) => void) {
+export function createMatchScene(
+  host: HTMLElement,
+  quality: Quality,
+  onMetrics: (m: Metrics) => void,
+  fullMatch = false,
+  onFrame?: (ms: number) => void,
+) {
   const renderer = new THREE.WebGLRenderer({ antialias: quality === 'high' });
   renderer.setPixelRatio(quality === 'high' ? Math.min(window.devicePixelRatio, 1.75) : 1);
   renderer.shadowMap.enabled = quality === 'high';
@@ -51,7 +57,9 @@ export function createMatchScene(host: HTMLElement, quality: Quality, onMetrics:
     rim.rotation.x = Math.PI / 2;
   }
 
-  const bodies = sequenceAt(0).players.map((p) => {
+  // A full match has 8 against 8: the second four of each side mirror on the other half.
+  const half = sequenceAt(0).players;
+  const bodies = (fullMatch ? [...half, ...half] : half).map((p) => {
     const group = new THREE.Group();
     const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, p.female ? 0.85 : 0.95, 4, 10), mat(p.attacker ? 0xdc2626 : 0xf8fafc));
     body.position.y = 0.85;
@@ -97,11 +105,13 @@ export function createMatchScene(host: HTMLElement, quality: Quality, onMetrics:
   const loop = (now: number) => {
     frame = requestAnimationFrame(loop);
     const dt = Math.min(0.1, (now - last) / 1000);
+    if (now > last) onFrame?.(now - last);
     last = now;
     if (playing) time += dt;
     const state = sequenceAt(time);
-    state.players.forEach((p, i) => {
-      bodies[i]!.position.set(p.pos.x, p.pos.y, p.pos.z);
+    bodies.forEach((body, i) => {
+      const p = state.players[i % state.players.length]!;
+      body.position.set(i < state.players.length ? p.pos.x : -p.pos.x, p.pos.y, p.pos.z);
     });
     ball.position.set(state.ball.x, state.ball.y, state.ball.z);
     if (cameraMode === 'broadcast') {
