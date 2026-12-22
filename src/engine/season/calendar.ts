@@ -1,5 +1,6 @@
 import type { SeededRng } from '../rng';
 import { TUNING } from '../tuning';
+import { practiseTactics } from '../familiarity';
 import type { Club, LeagueWorld, MatchResult } from '../types';
 import { getLeagueForClub } from './competitions';
 
@@ -33,6 +34,7 @@ export function isOffSeason(world: LeagueWorld, clubId: string): boolean {
 export function applyFriendly(club: Club, result: MatchResult, rng: SeededRng): string[] {
   const c = TUNING.calendar;
   const injured: string[] = [];
+  practiseTactics(club, club.defaultTactics, TUNING.familiarity.friendlyGain);
   for (const p of club.roster) {
     const stats = result.playerStats[p.id];
     if (!stats || stats.secondsPlayed === 0) continue;

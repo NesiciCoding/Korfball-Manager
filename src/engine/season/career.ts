@@ -1,4 +1,5 @@
 import { applyFanResult, merchandiseIncome, seasonTicketIncome } from './fans';
+import { practiseTactics } from '../familiarity';
 import { playReserveRound, type ReserveReport } from './reserves';
 import {
   aiVenueInvest,
@@ -819,6 +820,9 @@ export function applyPostMatchConditions(
   // and tired domestic clubs are not punished twice in the Continental Cup.
   const weather = currentWeather(world);
   for (const club of [...world.clubs, ...(world.internationalClubs ?? [])]) {
+    if (results.some((r) => r.homeClubId === club.id || r.awayClubId === club.id)) {
+      practiseTactics(club, club.defaultTactics, TUNING.familiarity.matchGain);
+    }
     const venue = venueEffects(club);
     const sky = weatherEffects(club, weather);
     const squadFocus = club.trainingFocus ?? 'balanced';
