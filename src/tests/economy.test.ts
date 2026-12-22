@@ -187,7 +187,7 @@ async function runSeasons(seed: number, totalSeasons = 5) {
     }
 
     const levelsBefore = new Map(world.clubs.map((c) => [c.id, c.facilityLevel ?? 1]));
-    world = advanceWorldToNextSeason(world, new SeededRng((world.seed ^ (s * 7919)) >>> 0));
+    world = advanceWorldToNextSeason(world, new SeededRng((world.seed ^ (s * 7919)) >>> 0)).world;
 
     // Money spent on facility upgrades is an investment, not a running deficit.
     const facilitySpentByClub = new Map<string, number>();

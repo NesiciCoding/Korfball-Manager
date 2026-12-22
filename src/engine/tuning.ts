@@ -36,7 +36,7 @@ export const TUNING = {
     /** Ticket income (thousands of euros) per fan at a home match. */
     ticketPrice: 0.003,
     /** Sponsor income (thousands of euros) per round: base by division plus a bonus by tier. */
-    sponsorBaseByDivision: { 1: 4.15, 2: 1.65 } as Record<number, number>,
+    sponsorBaseByDivision: { 1: 4.3, 2: 1.5 } as Record<number, number>,
     sponsorTierBonus: 0.15,
     /** Sponsor bonus (thousands of euros) when the club meets its board cup target. */
     sponsorCupBonus: 10,
@@ -66,6 +66,14 @@ export const TUNING = {
     aiFacilityUpgradeBuffer: 90,
     /** Chance per season that an AI club with enough money upgrades its facility. */
     aiFacilityUpgradeChance: 0.6,
+    /** AI clubs sign a free agent only when this much budget is left after the fee. */
+    aiFreeAgentBuffer: 100,
+    /** Highest signing fee (thousands of euros) an AI club pays for a free agent. */
+    aiFreeAgentMaxFee: 40,
+    /** Chance that an AI club tries to sign one free agent listing (keeps some open for the manager). */
+    aiFreeAgentSigningChance: 0.35,
+    /** An AI club signs a free agent only when the player is this much better than its weakest player of that gender. */
+    aiFreeAgentMinImprovement: 2,
     /** Board confidence starts here (0-100). */
     confidenceStart: 50,
     /** Board confidence changes when the league target is met or missed. */

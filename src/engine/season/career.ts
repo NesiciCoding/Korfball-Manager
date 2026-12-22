@@ -1,3 +1,4 @@
+import { LEAGUE_DEFAULTS } from '../constants';
 import { clamp, SeededRng } from '../rng';
 import { getOverallRating, validateTeamTactics } from '../match/tactics';
 import { buildDefaultTactics } from './aiManager';
@@ -105,7 +106,7 @@ export function roundMoney(value: number): number {
 /**
  * Makes sure a club can play its next match. When injuries leave fewer than 4
  * healthy players of one gender, the least-injured player makes an early return.
- * AI clubs do not sign players, so this keeps their fixtures playable.
+ * AI clubs only sign players between seasons, so this keeps their fixtures playable.
  */
 export function ensureClubAvailable(club: Club): void {
   for (const gender of ['M', 'F'] as const) {
@@ -427,33 +428,62 @@ export function findAiBuyer(
 }
 
 /**
- * AI clubs sign free agents when they can afford the player and need the
- * position. About half of the listings get a chance, so some stay open for
- * the manager. Returns the listings that are still on the market.
+ * AI clubs shop on the free agent market at the start of each season. A club
+ * signs a player when it can pay the fee and still keep its signing buffer,
+ * and the player is clearly better than the weakest player of that gender in
+ * the squad. When the squad is full for that gender, the weakest player is
+ * released to make room. The managed club (excludeClubId) never signs here.
+ * Some listings are left alone, so the manager can still sign them.
+ * Returns the listings that are still on the market.
  */
 export function runAiFreeAgentSignings(
   world: LeagueWorld,
   listings: readonly TransferListing[],
   rng: SeededRng,
+  excludeClubId?: string,
 ): TransferListing[] {
+  const e = TUNING.economy;
   const open = new Set<TransferListing>(listings);
+  // Players who joined this season (retiree youth, youth intake, earlier AI signings)
+  // are not released by another signing in the same off-season.
+  const newcomerTag = `-s${world.seasonNumber}-`;
+  const isNewcomer = (p: Player) => p.id.includes(newcomerTag);
+  const weakestReleasable = (club: Club, gender: Gender): number => {
+    const ratings = club.roster
+      .filter((p) => p.gender === gender && !isNewcomer(p))
+      .map(getOverallRating);
+    return ratings.length === 0 ? 0 : Math.min(...ratings);
+  };
   for (const listing of rng.shuffle([...listings])) {
-    if (!rng.chance(0.5)) continue;
-    const { player, price } = listing;
+    if (!rng.chance(e.aiFreeAgentSigningChance)) continue;
+    const { player } = listing;
+    const fee = Math.min(listing.price, e.aiFreeAgentMaxFee);
+    const rating = getOverallRating(player);
     const buyer = world.clubs
       .filter((club) => {
-        if ((club.budget ?? defaultBudgetForTier(club.tier)) < price) return false;
-        if (!hasGenderRoom(club, player.gender)) return false;
+        if (club.id === excludeClubId) return false;
+        const budget = club.budget ?? defaultBudgetForTier(club.tier);
+        if (budget - fee < e.aiFreeAgentBuffer) return false;
         const count = club.roster.filter((p) => p.gender === player.gender).length;
-        return count < 8 || getOverallRating(player) > weakestOfGender(club, player.gender);
+        const weakest = weakestReleasable(club, player.gender);
+        if (count >= LEAGUE_DEFAULTS.SQUAD_MAX_PER_GENDER && weakest === 0) return false;
+        return rating - weakest >= e.aiFreeAgentMinImprovement;
       })
       .sort(
         (a, b) =>
-          weakestOfGender(a, player.gender) - weakestOfGender(b, player.gender) ||
+          weakestReleasable(a, player.gender) - weakestReleasable(b, player.gender) ||
           (a.id < b.id ? -1 : 1),
       )[0];
     if (!buyer) continue;
-    buyer.budget = roundMoney((buyer.budget ?? defaultBudgetForTier(buyer.tier)) - price);
+    buyer.budget = roundMoney((buyer.budget ?? defaultBudgetForTier(buyer.tier)) - fee);
+    const sameGender = buyer.roster.filter((p) => p.gender === player.gender).length;
+    if (sameGender >= LEAGUE_DEFAULTS.SQUAD_MAX_PER_GENDER) {
+      // AI squads stay at 8 per gender: release the weakest established player of that gender.
+      const weakest = buyer.roster
+        .filter((p) => p.gender === player.gender && !isNewcomer(p))
+        .sort((a, b) => getOverallRating(a) - getOverallRating(b))[0];
+      if (weakest) buyer.roster = buyer.roster.filter((p) => p.id !== weakest.id);
+    }
     addPlayerToClub(buyer, player);
     open.delete(listing);
   }
@@ -771,19 +801,28 @@ function developForNewSeason(player: Player, focus: TrainingFocus, rng: SeededRn
   return next;
 }
 
+export interface NextSeasonResult {
+  world: LeagueWorld;
+  /** Free agents still on the market for the new season, after AI clubs signed. */
+  transferMarket: TransferListing[];
+}
+
 /**
- * Builds the next season world: clubs move between divisions by promotion and
+ * Builds the next season: clubs move between divisions by promotion and
  * relegation (including the promotion play-off result), players age and
  * develop, veterans retire and are replaced by youth prospects, every club
- * gets a youth intake from its facility, AI clubs upgrade facilities, every
- * club gets the season baseline money, and new league and cup schedules are
- * generated. Pass excludeClubId to keep the managed club's facility as it is.
+ * gets a youth intake from its facility, AI clubs upgrade facilities and sign
+ * free agents from the new season market (releasing their weakest player when
+ * the squad is full), every club gets the season baseline money, and new
+ * league and cup schedules are generated. Pass excludeClubId for the managed
+ * club: it keeps its facility as it is and does not sign on the AI market.
+ * Returns the new world and the free agent listings left for the manager.
  */
 export function advanceWorldToNextSeason(
   world: LeagueWorld,
   rng: SeededRng,
   options: { excludeClubId?: string } = {},
-): LeagueWorld {
+): NextSeasonResult {
   const nextSeason = world.seasonNumber + 1;
   const e = TUNING.economy;
   const g = TUNING.growth;
@@ -916,9 +955,20 @@ export function advanceWorldToNextSeason(
         if (idx >= 0) rebuilt.roster[idx] = youth;
       }
     }
-    rebuilt.defaultTactics = buildDefaultTactics(rebuilt.roster);
     return rebuilt;
   });
+  // New season free agent market. AI clubs sign players from it first; the
+  // listings that are left are on the market for the manager.
+  const nextWorld: LeagueWorld = { ...world, seasonNumber: nextSeason, clubs };
+  const marketRng = new SeededRng((world.seed ^ (nextSeason * 104729)) >>> 0);
+  const transferMarket = runAiFreeAgentSignings(
+    nextWorld,
+    generateTransferMarket(nextWorld, marketRng),
+    marketRng,
+    options.excludeClubId,
+  );
+  // Build tactics again, because AI signings can change a roster.
+  for (const club of clubs) club.defaultTactics = buildDefaultTactics(club.roster);
   // Strength tier follows the squad strength inside the new division.
   assignDivisionTiers(clubs);
 
@@ -947,9 +997,12 @@ export function advanceWorldToNextSeason(
   if (superCup) competitions.push(superCup);
 
   return {
-    ...world,
-    seasonNumber: nextSeason,
-    clubs,
-    competitions,
+    world: {
+      ...world,
+      seasonNumber: nextSeason,
+      clubs,
+      competitions,
+    },
+    transferMarket,
   };
 }

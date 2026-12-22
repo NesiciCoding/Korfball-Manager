@@ -141,7 +141,7 @@ describe('National Cup', () => {
   it('gives every new season a fresh cup and keeps it in the competitions list', () => {
     const world = generateLeagueWorld(31);
     const oldCup = getCupCompetition(world) as CupCompetition;
-    const next = advanceWorldToNextSeason(world, new SeededRng(99));
+    const { world: next } = advanceWorldToNextSeason(world, new SeededRng(99));
     expect(next.competitions.filter((c) => c.kind === 'league')).toHaveLength(2);
     const newCup = getCupCompetition(next)!;
     expect(newCup).toBeDefined();
@@ -293,7 +293,7 @@ describe('National Cup', () => {
       championClubId: championId,
     };
 
-    const next = advanceWorldToNextSeason(world, new SeededRng(99));
+    const { world: next } = advanceWorldToNextSeason(world, new SeededRng(99));
     const superCup = next.competitions.find((c) => c.kind === 'supercup');
     expect(superCup?.kind).toBe('supercup');
     if (superCup?.kind === 'supercup') {

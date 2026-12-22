@@ -20,17 +20,20 @@ import {
   getCupCompetition,
   getLeagueCompetitions,
   getLeagueSchedule,
+  getOverallRating,
   isBoardTargetMet,
   isBoardWarning,
   isSackedByBoard,
   leagueFixturePrefix,
   nextBoardConfidence,
   playerWage,
+  runAiFreeAgentSignings,
   SeededRng,
   simulateMatch,
   sponsorIncome,
   startingBudgetForTier,
   TUNING,
+  validateTeamTactics,
 } from '../engine';
 import type { Club, Fixture, LeagueWorld, PlayerAttributes, SeasonHistoryEntry, SeasonSchedule } from '../engine';
 import { migrateSave, SAVE_VERSION } from '../state/persistence';
@@ -76,7 +79,7 @@ describe('Career loop, economy and season rollover', () => {
     const budgetsBefore = new Map(world.clubs.map((c) => [c.id, c.budget]));
     const agesBefore = new Map(world.clubs[0]!.roster.map((p) => [p.id, p.age]));
 
-    const next = advanceWorldToNextSeason(world, new SeededRng(777));
+    const { world: next } = advanceWorldToNextSeason(world, new SeededRng(777));
 
     expect(next.seasonNumber).toBe(2);
     expect(next.competitions.filter((c) => c.kind === 'league')).toHaveLength(2);
@@ -252,7 +255,7 @@ describe('Career loop, economy and season rollover', () => {
     world.clubs = world.clubs.map((c) => ({ ...c, budget: 50 }));
     const budgetsBefore = new Map(world.clubs.map((c) => [c.id, c.budget ?? 0]));
 
-    const next = advanceWorldToNextSeason(world, new SeededRng(555));
+    const { world: next } = advanceWorldToNextSeason(world, new SeededRng(555));
     const nextComps = getLeagueCompetitions(next);
     expect(nextComps.map((c) => c.division)).toEqual([1, 2]);
 
@@ -344,7 +347,7 @@ describe('Career loop, economy and season rollover', () => {
     const managedId = 'club-1';
     // Plenty of money, so AI clubs can upgrade their facility.
     world.clubs = world.clubs.map((c) => ({ ...c, budget: 400 }));
-    const next = advanceWorldToNextSeason(world, new SeededRng(31), { excludeClubId: managedId });
+    const { world: next } = advanceWorldToNextSeason(world, new SeededRng(31), { excludeClubId: managedId });
     for (const club of next.clubs) {
       const intake = club.roster.filter((p) => p.id.includes(`-intake-s2-`));
       expect(intake.length).toBeGreaterThanOrEqual(1);
@@ -366,6 +369,145 @@ describe('Career loop, economy and season rollover', () => {
     );
     // A higher tier and the top division pay more sponsor money.
     expect(sponsorIncome({ tier: 5, division: 1 })).toBeGreaterThan(sponsorIncome({ tier: 1, division: 2 }));
+  });
+
+  it('lets AI clubs sign free agents who improve the squad and release the weakest player', () => {
+    const makeWorld = () => {
+      const world = generateLeagueWorld(2468);
+      const buyer = world.clubs[1]!;
+      // Fill the buyer's male group to 8 so the signing has to replace someone.
+      const males = buyer.roster.filter((p) => p.gender === 'M');
+      for (let i = males.length; i < 8; i++) {
+        buyer.roster.push({ ...structuredClone(males[0]!), id: `${buyer.id}-fill-${i}` });
+      }
+      return world;
+    };
+    const weakestMale = (club: Club) =>
+      [...club.roster.filter((p) => p.gender === 'M')].sort(
+        (a, b) => getOverallRating(a) - getOverallRating(b),
+      )[0]!;
+    const strongMale = generateLeagueWorld(2468).clubs[0]!.roster
+      .filter((p) => p.gender === 'M')
+      .sort((a, b) => getOverallRating(b) - getOverallRating(a))[0]!;
+    const fee = Math.min(60, TUNING.economy.aiFreeAgentMaxFee);
+
+    // A club with enough money signs a clearly better player and releases its weakest.
+    const first = makeWorld();
+    const managedId = first.clubs[0]!.id;
+    const buyer = first.clubs[1]!;
+    const weakBefore = weakestMale(buyer);
+    first.clubs = first.clubs.map((c) => (c.id === managedId || c.id === buyer.id ? { ...c, budget: 300 } : { ...c, budget: 0 }));
+    const managedRosterBefore = first.clubs[0]!.roster.map((p) => p.id);
+    const strong = { ...structuredClone(strongMale), id: 'fa-test-strong' };
+    const weak = { ...structuredClone(weakBefore), id: 'fa-test-weak' };
+    const open = runAiFreeAgentSignings(
+      first,
+      [
+        { player: strong, price: 60 },
+        { player: weak, price: 10 },
+      ],
+      new SeededRng(1),
+      managedId,
+    );
+    const buyerAfter = first.clubs.find((c) => c.id === buyer.id)!;
+    expect(buyerAfter.budget).toBe(300 - fee);
+    expect(buyerAfter.roster.some((p) => p.id === 'fa-test-strong')).toBe(true);
+    expect(buyerAfter.roster.some((p) => p.id === weakBefore.id)).toBe(false);
+    expect(buyerAfter.roster.filter((p) => p.gender === 'M')).toHaveLength(8);
+    // The weak player stays on the market, and the managed club did not sign anyone.
+    expect(open.map((l) => l.player.id)).toEqual(['fa-test-weak']);
+    expect(first.clubs[0]!.roster.map((p) => p.id)).toEqual(managedRosterBefore);
+
+    // The same player is not signed when the fee would break the club's signing buffer.
+    const second = makeWorld();
+    second.clubs = second.clubs.map((c) => ({ ...c, budget: 120 }));
+    const openSecond = runAiFreeAgentSignings(
+      second,
+      [{ player: strong, price: 60 }],
+      new SeededRng(1),
+      second.clubs[0]!.id,
+    );
+    expect(openSecond).toHaveLength(1);
+    expect(second.clubs.find((c) => c.id === 'club-2')!.budget).toBe(120);
+
+    // Only the managed club has money: it does not sign on the AI market.
+    const third = makeWorld();
+    third.clubs = third.clubs.map((c) => ({ ...c, budget: c.id === managedId ? 300 : 0 }));
+    const openThird = runAiFreeAgentSignings(third, [{ player: strong, price: 10 }], new SeededRng(1), managedId);
+    expect(openThird).toHaveLength(1);
+    expect(third.clubs[0]!.budget).toBe(300);
+  });
+
+  it('lets AI clubs sign free agents from the new season market at rollover', () => {
+    const world = generateLeagueWorld(2468);
+    world.clubs = world.clubs.map((c) => ({ ...c, budget: 400 }));
+    const managedId = 'club-1';
+    const { world: next, transferMarket } = advanceWorldToNextSeason(world, new SeededRng(31), {
+      excludeClubId: managedId,
+    });
+    // 12 free agents start on the market. AI clubs sign some; the rest is left for the manager.
+    const signed = next.clubs.flatMap((club) =>
+      club.roster.filter((p) => p.id.startsWith('fa-s2-')).map((p) => ({ clubId: club.id, player: p })),
+    );
+    expect(signed.length).toBeGreaterThan(0);
+    expect(transferMarket).toHaveLength(12 - signed.length);
+    expect(signed.every((s) => s.clubId !== managedId)).toBe(true);
+    const rosterIds = new Set(next.clubs.flatMap((c) => c.roster.map((p) => p.id)));
+    for (const listing of transferMarket) expect(rosterIds.has(listing.player.id)).toBe(false);
+    // AI squads stay at 8 per gender at most, with 4+ healthy players per gender for the vaks.
+    for (const club of next.clubs) {
+      for (const gender of ['M', 'F'] as const) {
+        const group = club.roster.filter((p) => p.gender === gender);
+        expect(group.length).toBeLessThanOrEqual(8);
+        expect(group.filter((p) => p.injuryMatches === 0).length).toBeGreaterThanOrEqual(4);
+      }
+      expect(validateTeamTactics(club.roster, club.defaultTactics).valid).toBe(true);
+    }
+  });
+
+  it('keeps AI squads healthy over several seasons of signings and retirements', () => {
+    let world = generateLeagueWorld(2468);
+    const managedId = 'club-1';
+    const topFour = (club: Club, gender: 'M' | 'F') =>
+      club.roster
+        .filter((p) => p.gender === gender)
+        .map(getOverallRating)
+        .sort((a, b) => b - a)
+        .slice(0, 4);
+    const avgStrength = (w: LeagueWorld) => {
+      const clubs = w.clubs.filter((c) => c.id !== managedId);
+      const perClub = clubs.map((c) => {
+        const top = [...topFour(c, 'M'), ...topFour(c, 'F')];
+        return top.reduce((sum, x) => sum + x, 0) / top.length;
+      });
+      return perClub.reduce((sum, x) => sum + x, 0) / perClub.length;
+    };
+    const startStrength = avgStrength(world);
+    let seasonsWithSigning = 0;
+    for (let season = 2; season <= 7; season++) {
+      const { world: next, transferMarket } = advanceWorldToNextSeason(
+        world,
+        new SeededRng((world.seed ^ ((season - 1) * 7919)) >>> 0),
+        { excludeClubId: managedId },
+      );
+      world = next;
+      expect(transferMarket).toHaveLength(12 - world.clubs.reduce((sum, c) => sum + c.roster.filter((p) => p.id.startsWith(`fa-s${season}-`)).length, 0));
+      const aiSigned = world.clubs.some((c) => c.id !== managedId && c.roster.some((p) => p.id.startsWith(`fa-s${season}-`)));
+      if (aiSigned) seasonsWithSigning++;
+      for (const club of world.clubs) {
+        for (const gender of ['M', 'F'] as const) {
+          const count = club.roster.filter((p) => p.gender === gender).length;
+          expect(count).toBeGreaterThanOrEqual(7);
+          expect(count).toBeLessThanOrEqual(8);
+        }
+        expect(validateTeamTactics(club.roster, club.defaultTactics).valid).toBe(true);
+      }
+    }
+    // AI clubs sign free agents in most seasons, and never for the managed club.
+    expect(seasonsWithSigning).toBeGreaterThanOrEqual(4);
+    expect(world.clubs.find((c) => c.id === managedId)!.roster.some((p) => p.id.startsWith('fa-s'))).toBe(false);
+    // AI squads stay healthy: the average strength of their best 8 players does not fall.
+    expect(avgStrength(world)).toBeGreaterThanOrEqual(startStrength);
   });
 
   it('plays a promotion play-off and swaps clubs when the lower club wins', () => {
@@ -396,7 +538,7 @@ describe('Career loop, economy and season rollover', () => {
     // The lower-division club wins: it goes up and the higher club goes down.
     playoff.fixture.played = true;
     playoff.fixture.result = { homeGoals: 20, awayGoals: 22, wentToOvertime: false, seed: 1 };
-    const next = advanceWorldToNextSeason(first.world, new SeededRng(556));
+    const { world: next } = advanceWorldToNextSeason(first.world, new SeededRng(556));
     expect(next.clubs.find((c) => c.id === playoff.fixture.awayClubId)!.division).toBe(1);
     expect(next.clubs.find((c) => c.id === playoff.fixture.homeClubId)!.division).toBe(2);
     expect(next.clubs.filter((c) => c.division === 1)).toHaveLength(10);
@@ -406,7 +548,7 @@ describe('Career loop, economy and season rollover', () => {
     const playoff2 = ensurePromotionPlayoff(second.world)!;
     playoff2.fixture.played = true;
     playoff2.fixture.result = { homeGoals: 25, awayGoals: 20, wentToOvertime: false, seed: 1 };
-    const next2 = advanceWorldToNextSeason(second.world, new SeededRng(556));
+    const { world: next2 } = advanceWorldToNextSeason(second.world, new SeededRng(556));
     expect(next2.clubs.find((c) => c.id === playoff2.fixture.homeClubId)!.division).toBe(1);
     expect(next2.clubs.find((c) => c.id === playoff2.fixture.awayClubId)!.division).toBe(2);
   }, 30_000);
