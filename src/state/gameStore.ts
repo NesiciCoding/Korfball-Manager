@@ -66,6 +66,7 @@ import {
   getSuperCupCompetition,
   isBoardTargetMet,
   isContractExpired,
+  isDerbyClubs,
   isSackedByBoard,
   leagueFixturePrefix,
   leaguePrizeForPosition,
@@ -1993,6 +1994,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const managedMatchIncome = economy.matchIncomeByClub[managedId] ?? 0;
     const managedUpkeep = economy.upkeepByClub[managedId] ?? 0;
     const managedStaffWages = economy.staffWagesByClub[managedId] ?? 0;
+    const managedDerby = recordedFixture
+      ? isDerbyClubs(
+          clubMap.get(recordedFixture.homeClubId),
+          clubMap.get(recordedFixture.awayClubId),
+        )
+      : false;
 
     // Record season history, awards and prize money once the managed division
     // is decided (Grand Final in Division 1, final table in lower divisions).
@@ -2323,6 +2330,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       matchIncome: managedMatchIncome,
       upkeep: managedUpkeep,
       staffWages: managedStaffWages,
+      isDerby: managedDerby || undefined,
       sponsorDealResults,
       sponsorDealNet,
     };

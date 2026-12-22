@@ -6,6 +6,7 @@ import {
   findFixture,
   formatClock,
   getCupCompetition,
+  isDerbyClubs,
   KorfballMatchSimulator,
   RULES,
   validateTeamTactics,
@@ -495,6 +496,15 @@ export function MatchDayView() {
                       : fixture.stage === 'promotion_playoff'
                         ? 'Promotion Play-off'
                         : `Playoffs · ${fixture.label ?? 'Knockout'}`}
+                {isDerbyClubs(homeClub, awayClub) && (
+                  <span
+                    className="ml-1 rounded border px-1 py-0 text-[9px] font-black uppercase"
+                    style={{ borderColor: 'var(--km-accent)', color: 'var(--km-accent)' }}
+                    title="Derby match"
+                  >
+                    Derby
+                  </span>
+                )}
               </div>
               <div className="font-mono text-3xl font-black tracking-tight tabular-nums">
                 {live.homeGoals} – {live.awayGoals}

@@ -158,6 +158,20 @@ export const TUNING = {
     seasonAgeFactorVeteran: 0.45,
     retireAge: 36,
   },
+  rivalries: {
+    /** Extra home attendance for a derby (0.12 = +12%). */
+    attendanceBonus: 0.12,
+    /** Extra gate income for a derby (0.08 = +8%). */
+    gateBonus: 0.08,
+    /** Combined cup/continental + derby attendance bonus cap (same as the cup bonus). */
+    maxSpecialAttendanceBonus: 0.25,
+    /** Combined special gate bonus cap. */
+    maxSpecialGateBonus: 0.1,
+    /** Extra morale for the winning players in a derby. */
+    moraleWinBonus: 1,
+    /** Extra morale drop for the losing players in a derby. */
+    moraleLossDrop: 1,
+  },
   staff: {
     /** Weekly wage by rating (thousands of euros per round). */
     wageByRating: { 1: 1, 2: 2, 3: 3.5, 4: 5.5, 5: 8 } as Record<number, number>,

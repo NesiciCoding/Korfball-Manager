@@ -6,6 +6,7 @@ import { generateDoubleRoundRobin, leagueFixturePrefix } from '../season/schedul
 import { generateCup } from '../season/cup';
 import { generateContinentalCup, selectContinentalParticipants } from '../season/continentalCup';
 import { generatePlayerTraits } from '../traits';
+import { assignRivalries } from '../season/rivalries';
 import { SECOND_DIVISION_NAME, divisionCompetitionId } from '../season/competitions';
 import type {
   Club,
@@ -247,6 +248,7 @@ export function generateLeagueWorld(
     };
     clubs.push(club);
   });
+  assignRivalries(clubs);
 
   const competitions: Competition[] = [];
   const divisionNames: Record<number, string> = { 1: name, 2: SECOND_DIVISION_NAME };
