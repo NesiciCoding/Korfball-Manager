@@ -59,7 +59,7 @@ export function CalendarView() {
         <Card label="Preseason friendlies">
           <h2 className="text-sm font-extrabold">Preseason friendlies</h2>
           <p className="text-[11px]" style={muted}>
-            Match form and €{TUNING.calendar.friendlyIncome}k, at the cost of some fitness and a small injury risk.
+            Match form, tactical familiarity and €{TUNING.calendar.friendlyIncome}k, at the cost of some fitness and a small injury risk.
           </p>
           {preseason && friendliesLeft > 0 ? (
             <div className="mt-2 flex flex-wrap items-center gap-2">

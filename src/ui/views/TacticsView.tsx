@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { SLIDER_HINTS } from '../sliderHints';
 import {
+  tacticalFamiliarity,
+  TUNING,
   buildDefaultTactics,
   getOverallRating,
   swapLineup,
@@ -439,6 +441,10 @@ export function TacticsView() {
           <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--km-text-muted)' }}>
             Team Instructions
           </h2>
+          <p className="mt-1 text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+            Familiarity with these styles: <strong>{tacticalFamiliarity(club, draft)}/100</strong>. Matches and
+            preseason friendlies raise it; {TUNING.familiarity.neutral} is neutral, higher gives a small edge.
+          </p>
           <div className="mt-3 space-y-3">
             {([
               ['tempo', 'Tempo (Patient ↔ Fast)', draft.sliders.tempo],

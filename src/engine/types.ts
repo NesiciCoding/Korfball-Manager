@@ -242,6 +242,8 @@ export interface Club {
   facilityLevel?: number;
   /** Hall and field upgrades and ownership. */
   venue?: VenueState;
+  /** Practised attack and defense styles, 0-100 per style. */
+  familiarity?: Record<string, number>;
   /** Members and fan mood. */
   fans?: FanState;
   /** Home country of an international guest club (domestic clubs leave this unset). */

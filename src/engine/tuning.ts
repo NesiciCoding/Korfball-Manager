@@ -139,6 +139,18 @@ export const TUNING = {
     /** Fitness below this counts as tired. */
     tiredBelow: 70,
   },
+  familiarity: {
+    /** Value of a style that was never practised. */
+    neutral: 60,
+    /** Lowest value an unused style can fade to. */
+    floor: 40,
+    /** Lost per match by styles that are not used. */
+    decay: 1,
+    matchGain: 2,
+    friendlyGain: 8,
+    /** Largest match multiplier above or below 1. */
+    maxEdge: 0.02,
+  },
   calendar: {
     maxFriendlies: 3,
     friendlyIncome: 2,
