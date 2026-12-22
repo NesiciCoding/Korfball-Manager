@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  homeCrowd,
+  venueEffects,
   buildDefaultTactics,
   findClubById,
   findCompetitionForFixture,
@@ -620,7 +622,7 @@ export function MatchDayView() {
           </div>
 
           <span className="font-mono text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
-            Vak swaps: {live.vakSwaps} · {homeClub.identity.arena} · Space pause · 1-4 speed · T timeout
+            Vak swaps: {live.vakSwaps} · {homeClub.identity.arena} · Crowd {homeCrowd(homeClub)}/{venueEffects(homeClub).capacity} · Space pause · 1-4 speed · T timeout
           </span>
         </div>
       </div>

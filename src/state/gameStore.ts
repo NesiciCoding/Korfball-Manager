@@ -1,3 +1,5 @@
+import type { CommunityEvent, MaintenanceLevel, VenueActionId } from '../engine';
+import type { SeasonCalendarState } from './persistence';
 import { create } from 'zustand';
 import {
   academyLevel,
@@ -45,8 +47,22 @@ import {
   defaultBudgetForTier,
   ensureClubAvailable,
   ensurePromotionPlayoff,
-  facilityLevel,
-  facilityUpgradeCost,
+  applyFriendly,
+  applyTrainingCamp,
+  applyVenueAction,
+  applyWinterRest,
+  canRunEvent,
+  checkVenueAction,
+  COMMUNITY_EVENTS,
+  createFans,
+  createVenue,
+  fansOf,
+  isOffSeason,
+  isPreseason,
+  runCommunityEvent,
+  setMaintenance,
+  shopUpgradeCost,
+  winterBreakAfterRound,
   findAiBuyer,
   findClubById,
   generateJobOffers,
@@ -138,12 +154,45 @@ export type NavTab =
   | 'match'
   | 'transfers'
   | 'finances'
+  | 'venue'
+  | 'calendar'
   | 'academy'
   | 'staff'
   | 'league'
   | 'history'
   | 'help'
   | 'settings';
+
+/** Calendar state of the current season (empty when a new season started). */
+export function seasonCalendar(save: SaveGameData): SeasonCalendarState {
+  const season = save.world.seasonNumber;
+  return save.calendar?.season === season ? save.calendar : { season, friendlies: [] };
+}
+
+/** The training camp is open from the winter break until the next league match. */
+export function isCampOpen(save: SaveGameData): boolean {
+  const calendar = seasonCalendar(save);
+  if (!calendar.winterBreakDone || calendar.campDone) return false;
+  const schedule = getLeagueForClub(save.world, save.managedClubId).schedule;
+  const half = winterBreakAfterRound(schedule.totalRegularRounds);
+  return !schedule.fixtures.some((f) => f.played && f.round > half);
+}
+
+/** Saves a changed managed club. */
+async function commitClub(
+  set: (partial: { activeSave: SaveGameData; statusMessage: string }) => void,
+  save: SaveGameData,
+  club: Club,
+  message: string,
+): Promise<void> {
+  const updated: SaveGameData = {
+    ...save,
+    world: { ...save.world, clubs: save.world.clubs.map((c) => (c.id === club.id ? club : c)) },
+    updatedAt: new Date().toISOString(),
+  };
+  await putSaveGame(updated);
+  set({ activeSave: updated, statusMessage: message });
+}
 
 function applyThemeAttributes(settings: UserSettings): void {
   if (typeof document === 'undefined') return;
@@ -332,6 +381,12 @@ interface GameStoreState {
   sellPlayer: (playerId: string) => Promise<{ ok: boolean; message: string }>;
   /** Upgrades the club facility one level and pays the cost from the budget. */
   upgradeFacility: () => Promise<{ ok: boolean; message: string }>;
+  venueAction: (action: VenueActionId) => Promise<{ ok: boolean; message: string }>;
+  setVenueMaintenance: (level: MaintenanceLevel) => Promise<void>;
+  upgradeShop: () => Promise<{ ok: boolean; message: string }>;
+  holdCommunityEvent: (id: CommunityEvent['id']) => Promise<{ ok: boolean; message: string }>;
+  playFriendly: (opponentId: string) => Promise<{ ok: boolean; message: string }>;
+  holdTrainingCamp: () => Promise<{ ok: boolean; message: string }>;
   /** Upgrades the youth academy one level and pays the cost from the budget. */
   upgradeAcademy: () => Promise<{ ok: boolean; message: string }>;
   /** Scouts a new group of youth prospects for the season. */
@@ -451,6 +506,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       ticketPriceId: 'standard' as const,
       sponsorDeals: [],
       academyLevel: 1,
+      venue: createVenue(),
+      fans: createFans(c.tier),
     }));
     const chosenClub = world.clubs.find((c) => c.id === clubId) ?? world.clubs[0]!;
     const id = `save-${Date.now()}`;
@@ -755,37 +812,113 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return { ok: true, message: `Sold ${player.firstName} ${player.lastName}${buyerText}.` };
   },
 
-  upgradeFacility: async () => {
+  upgradeFacility: async () => get().venueAction({ kind: 'level' }),
+
+  venueAction: async (action) => {
+    const save = get().activeSave;
+    const club = save?.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!save || !club) return { ok: false, message: 'No active save.' };
+    const offSeason = isOffSeason(save.world, club.id);
+    const check = checkVenueAction(club, action, offSeason);
+    if (check.blocked) return { ok: false, message: check.blocked };
+    const updated = applyVenueAction(club, action, offSeason);
+    const message =
+      action.kind === 'ownHall'
+        ? `Construction of your own hall started (€${check.cost}k down). It opens next season.`
+        : `${check.label}: done for €${check.cost}k.`;
+    await commitClub(set, save, updated, message);
+    return { ok: true, message };
+  },
+
+  setVenueMaintenance: async (level) => {
+    const save = get().activeSave;
+    const club = save?.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!save || !club) return;
+    await commitClub(set, save, setMaintenance(club, level), `Venue maintenance set to ${level}.`);
+  },
+
+  upgradeShop: async () => {
+    const save = get().activeSave;
+    const club = save?.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!save || !club) return { ok: false, message: 'No active save.' };
+    const cost = shopUpgradeCost(club);
+    if (cost === null) return { ok: false, message: 'The club shop is at its highest level.' };
+    if ((club.budget ?? 0) < cost) return { ok: false, message: `Not enough budget. Need €${cost}k.` };
+    const fans = fansOf(club);
+    const message = `Club shop upgraded to level ${fans.shopLevel + 1} for €${cost}k.`;
+    await commitClub(
+      set,
+      save,
+      { ...club, budget: roundMoney((club.budget ?? 0) - cost), fans: { ...fans, shopLevel: fans.shopLevel + 1 } },
+      message,
+    );
+    return { ok: true, message };
+  },
+
+  holdCommunityEvent: async (id) => {
+    const save = get().activeSave;
+    const club = save?.world.clubs.find((c) => c.id === save.managedClubId);
+    const event = COMMUNITY_EVENTS.find((e) => e.id === id);
+    if (!save || !club || !event) return { ok: false, message: 'No active save.' };
+    if (!canRunEvent(club, save.world.seasonNumber, save.currentRound)) {
+      return { ok: false, message: 'The volunteers need a few rounds before the next event.' };
+    }
+    if ((club.budget ?? 0) < event.cost) return { ok: false, message: `Not enough budget. Need €${event.cost}k.` };
+    const message = `${event.label} held: fan mood +${event.mood}, +${event.members} members.`;
+    await commitClub(set, save, runCommunityEvent(club, event, save.world.seasonNumber, save.currentRound), message);
+    return { ok: true, message };
+  },
+
+  playFriendly: async (opponentId) => {
     const save = get().activeSave;
     if (!save) return { ok: false, message: 'No active save.' };
-    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
-    if (!club) return { ok: false, message: 'Managed club not found.' };
-    const cost = facilityUpgradeCost(club);
-    if (cost === null) {
-      return { ok: false, message: `Facility is already at level ${TUNING.economy.facilityMaxLevel}.` };
+    const world = structuredClone(save.world);
+    const club = world.clubs.find((c) => c.id === save.managedClubId);
+    const opponent = world.clubs.find((c) => c.id === opponentId && c.id !== save.managedClubId);
+    if (!club || !opponent) return { ok: false, message: 'Choose an opponent.' };
+    if (!isPreseason(world, club.id)) return { ok: false, message: 'Friendlies are only played before round 1.' };
+    const calendar = seasonCalendar(save);
+    if (calendar.friendlies.length >= TUNING.calendar.maxFriendlies) {
+      return { ok: false, message: `You can play ${TUNING.calendar.maxFriendlies} friendlies per preseason.` };
     }
-    const budget = club.budget ?? defaultBudgetForTier(club.tier);
-    if (budget < cost) {
-      return { ok: false, message: `Not enough budget. Need €${cost}k, have €${budget}k.` };
-    }
-    const nextLevel = facilityLevel(club) + 1;
-    const updatedSave: SaveGameData = {
+    ensureClubAvailable(opponent);
+    const valid = validateTeamTactics(club.roster, club.defaultTactics);
+    if (!valid.valid) return { ok: false, message: 'Fix your line-up on the Tactics screen first.' };
+    const seed = (world.seed ^ (world.seasonNumber * 92821) ^ ((calendar.friendlies.length + 1) * 68917)) >>> 0;
+    const result = simulateMatch(club, opponent, { seed, allowDraw: true });
+    const injured = applyFriendly(club, result, new SeededRng(seed ^ 0xf81e));
+    const message = `Friendly: ${club.name} ${result.homeGoals}–${result.awayGoals} ${opponent.name}.${
+      injured.length ? ` Injured: ${injured.join(', ')}.` : ''
+    }`;
+    const updated: SaveGameData = {
       ...save,
-      world: {
-        ...save.world,
-        clubs: save.world.clubs.map((c) =>
-          c.id === club.id
-            ? { ...c, facilityLevel: nextLevel, budget: roundMoney(budget - cost) }
-            : c,
-        ),
+      world,
+      calendar: {
+        ...calendar,
+        friendlies: [
+          ...calendar.friendlies,
+          { opponentId, goalsFor: result.homeGoals, goalsAgainst: result.awayGoals, injured },
+        ],
       },
       updatedAt: new Date().toISOString(),
     };
-    await putSaveGame(updatedSave);
-    const message = `Facility upgraded to level ${nextLevel} for €${cost}k. Home match income is now +${
-      TUNING.economy.facilityIncomeBonus * (nextLevel - 1) * 100
-    }% and home attendance is +${TUNING.economy.attendanceFacilityBonus * (nextLevel - 1) * 100}%.`;
-    set({ activeSave: updatedSave, statusMessage: message });
+    await putSaveGame(updated);
+    set({ activeSave: updated, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  holdTrainingCamp: async () => {
+    const save = get().activeSave;
+    const club = save?.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!save || !club) return { ok: false, message: 'No active save.' };
+    const calendar = seasonCalendar(save);
+    if (!isCampOpen(save)) return { ok: false, message: 'The training camp is only possible during the winter break.' };
+    if ((club.budget ?? 0) < TUNING.calendar.campCost) {
+      return { ok: false, message: `Not enough budget. Need €${TUNING.calendar.campCost}k.` };
+    }
+    const rng = new SeededRng((save.world.seed ^ (save.world.seasonNumber * 31337)) >>> 0);
+    const message = 'Winter training camp held: morale and form are up.';
+    await commitClub(set, { ...save, calendar: { ...calendar, campDone: true } }, applyTrainingCamp(club, rng), message);
     return { ok: true, message };
   },
 
@@ -2329,6 +2462,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       promiseResults: boardPromiseResults,
       matchIncome: managedMatchIncome,
       upkeep: managedUpkeep,
+      venueIncome: economy.venueByClub[managedId] || undefined,
+      merchIncome: economy.merchByClub[managedId] || undefined,
       staffWages: managedStaffWages,
       isDerby: managedDerby || undefined,
       sponsorDealResults,
@@ -2337,6 +2472,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const nextRoundValue = Math.min(schedule.totalRegularRounds + 2, targetRound + 1);
     const nextLoanDeals = tickLoanMinutes(save.loanDeals ?? [], managedId, simulatedResults);
+    // Winter break: once the first half of the league is played, everyone rests.
+    let nextCalendar = seasonCalendar(save);
+    const half = winterBreakAfterRound(schedule.totalRegularRounds);
+    if (!nextCalendar.winterBreakDone && schedule.fixtures.every((f) => f.round > half || f.played)) {
+      for (const c of [...world.clubs, ...(world.internationalClubs ?? [])]) applyWinterRest(c);
+      nextCalendar = { ...nextCalendar, winterBreakDone: true };
+    }
+    const reserves = conditionReport.reserves?.[managedId];
+
     let finalWorld = world;
     let nextLastAiTransferKey = save.lastAiTransferKey;
     const nextWindow = getTransferWindow(world, nextRoundValue);
@@ -2356,6 +2500,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       ...save,
       world: finalWorld,
       currentRound: nextRoundValue,
+      calendar: nextCalendar,
+      reserveReport: reserves ? { ...reserves, season: world.seasonNumber, round: targetRound } : save.reserveReport,
       loanDeals: nextLoanDeals,
       lastAiTransferKey: nextLastAiTransferKey,
       seasonPlayerStats: nextPlayerStats,

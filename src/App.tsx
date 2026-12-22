@@ -14,6 +14,8 @@ import { SquadView } from './ui/views/SquadView';
 import { StaffView } from './ui/views/StaffView';
 import { TacticsView } from './ui/views/TacticsView';
 import { TransfersView } from './ui/views/TransfersView';
+import { CalendarView } from './ui/views/CalendarView';
+import { VenueView } from './ui/views/VenueView';
 
 /** Add a new screen by adding one line here. The tab id type keeps it in sync with the sidebar. */
 const VIEWS: Record<NavTab, () => ReactNode> = {
@@ -23,6 +25,8 @@ const VIEWS: Record<NavTab, () => ReactNode> = {
   match: () => <MatchDayView />,
   transfers: () => <TransfersView />,
   finances: () => <FinanceView />,
+  venue: () => <VenueView />,
+  calendar: () => <CalendarView />,
   academy: () => <AcademyView />,
   staff: () => <StaffView />,
   league: () => <LeagueView />,

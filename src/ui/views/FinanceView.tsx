@@ -5,7 +5,7 @@ import {
   TICKET_PRICE_OPTIONS,
   TUNING,
   defaultBudgetForTier,
-  expectedAttendance,
+  homeCrowd,
   generateSponsorOffers,
   roundMoney,
   ticketPriceOption,
@@ -28,8 +28,7 @@ export function FinanceView() {
   const deals = (club.sponsorDeals ?? []).filter((d) => d.seasonNumber === season);
   const dealBySlot = new Map(deals.map((d) => [d.slot, d]));
   const currentTicket = ticketPriceOption(club.ticketPriceId);
-  const baseAttendance = expectedAttendance(club);
-  const estimatedAttendance = Math.round(baseAttendance * currentTicket.demandFactor);
+  const estimatedAttendance = homeCrowd(club);
   const estimatedGate = roundMoney(
     estimatedAttendance * TUNING.economy.ticketPrice * currentTicket.priceMultiplier,
   );
@@ -148,10 +147,18 @@ export function FinanceView() {
                 <span>Sponsor income</span>
                 <strong>€{review.sponsorIncome ?? 0}k</strong>
               </div>
+              <div className="flex justify-between">
+                <span>Hospitality and hall hire</span>
+                <strong>€{review.venueIncome ?? 0}k</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Merchandise</span>
+                <strong>€{review.merchIncome ?? 0}k</strong>
+              </div>
               <div className="flex justify-between border-t pt-1" style={{ borderColor: 'var(--km-border)' }}>
                 <span>Total income</span>
                 <strong style={{ color: 'var(--km-good)' }}>
-                  €{roundMoney((review.matchIncome ?? 0) + (review.gateIncome ?? 0) + (review.sponsorIncome ?? 0))}k
+                  €{roundMoney((review.matchIncome ?? 0) + (review.gateIncome ?? 0) + (review.sponsorIncome ?? 0) + (review.venueIncome ?? 0) + (review.merchIncome ?? 0))}k
                 </strong>
               </div>
               <div className="flex justify-between">
@@ -159,7 +166,7 @@ export function FinanceView() {
                 <strong style={{ color: 'var(--km-bad)' }}>-€{review.wagesPaid}k</strong>
               </div>
               <div className="flex justify-between">
-                <span>Facility upkeep</span>
+                <span>Venue upkeep and loan</span>
                 <strong style={{ color: 'var(--km-bad)' }}>-€{review.upkeep ?? 0}k</strong>
               </div>
               <div className="flex justify-between">
@@ -172,7 +179,9 @@ export function FinanceView() {
                   €{roundMoney(
                     (review.matchIncome ?? 0) +
                       (review.gateIncome ?? 0) +
-                      (review.sponsorIncome ?? 0) -
+                      (review.sponsorIncome ?? 0) +
+                      (review.venueIncome ?? 0) +
+                      (review.merchIncome ?? 0) -
                       review.wagesPaid -
                       (review.upkeep ?? 0) -
                       (review.staffWages ?? 0),

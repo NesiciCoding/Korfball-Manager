@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  fansOf,
+  venueEffects,
   BOARD_PROMISE_KINDS,
   BOARD_REQUEST_INFO,
   BOARD_REQUEST_KINDS,
@@ -364,6 +366,11 @@ export function DashboardView() {
                     Staff wages: <strong>€{roundReview.staffWages}k</strong>
                   </div>
                 )}
+                {venueEffects(club).recovery > 0 && (
+                  <span>
+                    Venue recovery: <strong>+{venueEffects(club).recovery}</strong> fitness
+                  </span>
+                )}
                 {roundReview.upkeep !== undefined && roundReview.upkeep > 0 && (
                   <div>
                     Facility upkeep: <strong>€{roundReview.upkeep}k</strong>
@@ -724,6 +731,20 @@ export function DashboardView() {
           </ul>
         </section>
       )}
+
+      {/* Venue and supporters at a glance */}
+      <button
+        type="button"
+        onClick={() => setActiveTab('venue')}
+        className="flex w-full flex-wrap gap-x-4 rounded-lg border px-3 py-2 text-left text-xs"
+        style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
+      >
+        <strong>{club.identity.arena}</strong>
+        <span>Hall level {club.facilityLevel ?? 1}</span>
+        <span>{fansOf(club).members} members</span>
+        <span>Fan mood {Math.round(fansOf(club).mood)}/100</span>
+        <span style={{ color: 'var(--km-accent)' }}>Open Venue &amp; Fans →</span>
+      </button>
 
       {/* Main configurable widget grid */}
       <div className="grid gap-3 lg:grid-cols-3">

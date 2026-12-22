@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { COURT, KORF_POSITIONS } from '../../engine';
+import { COURT, homeCrowd, KORF_POSITIONS, venueEffects } from '../../engine';
 import type { Club, MatchFrame, Player } from '../../engine';
 
 interface PitchCanvasProps {
@@ -49,7 +49,7 @@ export function PitchCanvas({
 
     // Outer arena surround padding (meters mapped cleanly).
     const padX = cssWidth * 0.045;
-    const padTop = cssHeight * 0.06;
+    const padTop = cssHeight * 0.13;
     const padBottom = cssHeight * 0.11;
     const courtW = cssWidth - padX * 2;
     const courtH = cssHeight - padTop - padBottom;
@@ -75,6 +75,37 @@ export function PitchCanvas({
       ctx.lineTo(cssWidth, y);
       ctx.stroke();
     }
+
+    // Home hall: a stand with the crowd, more rows and banners as the hall grows.
+    const hallLevel = homeClub.facilityLevel ?? 1;
+    const seats = venueEffects(homeClub).capacity;
+    const share = Math.min(1, homeCrowd(homeClub) / seats);
+    const rows = Math.min(5, 1 + hallLevel);
+    const rowH = (padTop * 0.82) / rows;
+    const tones = [homeClub.identity.primaryColor, '#e5e7eb', homeClub.identity.primaryColor, '#64748b'];
+    for (let r = 0; r < rows; r++) {
+      ctx.fillStyle = r % 2 ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.05)';
+      ctx.fillRect(padX, r * rowH, courtW, rowH);
+      for (let i = 0; i < Math.floor(courtW / 9); i++) {
+        if (((i * 37 + r * 101) % 100) / 100 >= share) continue;
+        ctx.fillStyle = tones[(i + r) % tones.length]!;
+        ctx.beginPath();
+        ctx.arc(padX + 5 + i * 9, r * rowH + rowH / 2, Math.min(3, rowH * 0.42), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // Roof edge, hall banner and scoreboard.
+    ctx.fillStyle = (homeClub.venue?.parts.roof ?? 0) > 0 ? '#e2e8f0' : '#57534e';
+    ctx.fillRect(0, 0, cssWidth, 2 + (homeClub.venue?.parts.roof ?? 0));
+    ctx.fillStyle = homeClub.identity.primaryColor;
+    ctx.fillRect(padX, padTop * 0.84, courtW, padTop * 0.12);
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(cssWidth / 2 - 46, 3, 92, padTop * 0.55);
+    ctx.fillStyle = '#fde047';
+    ctx.font = `800 ${Math.max(9, Math.round(padTop * 0.32))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${frame.homeGoals} - ${frame.awayGoals}`, cssWidth / 2, 3 + padTop * 0.28);
 
     // 2. Team bench strips along bottom apron.
     const benchH = Math.max(10, padBottom * 0.42);
@@ -117,6 +148,11 @@ export function PitchCanvas({
     sheen.addColorStop(0, 'rgba(255,255,255,0.11)');
     sheen.addColorStop(1, 'rgba(0,0,0,0.12)');
     ctx.fillStyle = sheen;
+    ctx.fillRect(sx(0), sy(0), courtW, courtH);
+
+    // Hall lighting: the court gets brighter with the hall level and the lights upgrade.
+    const dim = Math.max(0, 0.2 - 0.04 * ((homeClub.facilityLevel ?? 1) - 1) - 0.04 * (homeClub.venue?.parts.lights ?? 0));
+    ctx.fillStyle = `rgba(0,0,0,${dim})`;
     ctx.fillRect(sx(0), sy(0), courtW, courtH);
 
     // Subtle flash tint on goals / vak swaps / defended shots.

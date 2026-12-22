@@ -16,6 +16,7 @@ import type {
   TrainingGain,
   TransferListing,
   YouthProspect,
+  ReserveReport,
   LoanDeal,
   TransferNegotiation,
 } from '../engine';
@@ -23,6 +24,8 @@ import {
   buildDefaultTactics,
   CLUB_TEMPLATES,
   computeRivalPairs,
+  createFans,
+  createVenue,
   TUNING,
   createClubRoster,
   createManagerCareer,
@@ -44,7 +47,7 @@ import {
   selectContinentalParticipants,
 } from '../engine';
 
-export const SAVE_VERSION = 17;
+export const SAVE_VERSION = 18;
 
 /** First-week guide progress for a new career. */
 export interface OnboardingState {
@@ -96,6 +99,10 @@ export interface RoundReview {
   }>;
   /** Net sponsor deal bonus (bonuses minus cuts) for the managed club. */
   sponsorDealNet?: number;
+  /** Hospitality income minus hall hire fees this round (thousands of euros). */
+  venueIncome?: number;
+  /** Merchandise income this round (thousands of euros). */
+  merchIncome?: number;
   /** Staff wages paid by the managed club for this round (thousands of euros). */
   staffWages?: number;
   /** True when the managed club played a derby this round. */
@@ -165,7 +172,19 @@ export interface SavedMatchSummary {
   teamStats?: { home: TeamMatchStats; away: TeamMatchStats };
 }
 
+/** Preseason friendlies, winter break and training camp of one season. */
+export interface SeasonCalendarState {
+  season: number;
+  friendlies: Array<{ opponentId: string; goalsFor: number; goalsAgainst: number; injured: string[] }>;
+  winterBreakDone?: boolean;
+  campDone?: boolean;
+}
+
 export interface SaveGameData {
+  /** Calendar events of the current season. */
+  calendar?: SeasonCalendarState;
+  /** Reserve match of the last round for the managed club. */
+  reserveReport?: ReserveReport & { season: number; round: number };
   id: string;
   name: string;
   managerName: string;
@@ -363,6 +382,9 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     budget: club.budget ?? defaultBudgetForTier(club.tier),
     trainingFocus: club.trainingFocus ?? 'balanced',
     facilityLevel: club.facilityLevel ?? 1,
+    // Save v18 added venues and fans. The old facility level stays the rental hall level.
+    venue: club.venue ?? createVenue(),
+    fans: club.fans ?? createFans(club.tier),
     division: club.division ?? 1,
     culture: club.culture ?? CLUB_TEMPLATES.find((t) => t.name === club.name)?.culture,
     ticketPriceId: club.ticketPriceId ?? 'standard',

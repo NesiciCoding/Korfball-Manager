@@ -130,7 +130,7 @@ export interface BoardRequestOutcome {
  */
 export function resolveBoardRequest(params: {
   kind: BoardRequestKind;
-  club: Pick<Club, 'facilityLevel' | 'tier'>;
+  club: Pick<Club, 'facilityLevel' | 'tier' | 'venue'>;
   confidence: number;
   requests: readonly BoardRequestRecord[];
   seasonNumber: number;

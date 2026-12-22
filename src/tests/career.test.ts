@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  seasonTicketIncome,
   advancePlayoffsToFinal,
   advanceWorldToNextSeason,
   applyPostMatchConditions,
@@ -93,8 +94,11 @@ describe('Career loop, economy and season rollover', () => {
 
     for (const club of next.clubs) {
       // Rollover adds the season baseline (defaultPrize + seasonBonus) to every club.
-      const expected = budgetsBefore.get(club.id)! + TUNING.economy.defaultPrize + TUNING.economy.seasonBonus;
-      expect(club.budget).toBe(expected);
+      // Season tickets are sold at the start of the season on top of the baseline.
+      const before = world.clubs.find((c) => c.id === club.id)!;
+      const expected =
+        budgetsBefore.get(club.id)! + TUNING.economy.defaultPrize + TUNING.economy.seasonBonus + seasonTicketIncome(before);
+      expect(club.budget).toBeCloseTo(expected, 6);
     }
 
     // Every returning player is exactly one year older; veterans are replaced by youth.
@@ -266,11 +270,13 @@ describe('Career loop, economy and season rollover', () => {
       const club = next.clubs.find((c) => c.id === clubId)!;
       expect(club.division).toBe(2);
       // Relegated clubs get the one-season payment on top of the season baseline.
-      expect(club.budget).toBe(
+      expect(club.budget).toBeCloseTo(
         budgetsBefore.get(clubId)! +
           TUNING.economy.defaultPrize +
           TUNING.economy.seasonBonus +
-          TUNING.economy.relegationPayment,
+          TUNING.economy.relegationPayment +
+          seasonTicketIncome(world.clubs.find((c) => c.id === clubId)!),
+        6,
       );
     }
     // Strength tiers follow the squad strength inside each division.
