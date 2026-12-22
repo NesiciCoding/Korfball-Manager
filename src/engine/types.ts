@@ -1,3 +1,5 @@
+import type { NameCultureId } from './generator/names/types';
+
 export type Gender = 'F' | 'M';
 
 export type DifficultyId = 'easy' | 'normal' | 'hard';
@@ -102,6 +104,8 @@ export interface Club {
   trainingFocus?: TrainingFocus;
   /** Facility level (1-5). Higher levels add home match income. */
   facilityLevel?: number;
+  /** Home name culture for players generated for this club. */
+  culture?: NameCultureId;
 }
 
 export interface VakLineup {

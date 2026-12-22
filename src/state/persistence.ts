@@ -305,6 +305,7 @@ export function migrateSave(save: SaveGameData): SaveGameData {
     trainingFocus: club.trainingFocus ?? 'balanced',
     facilityLevel: club.facilityLevel ?? 1,
     division: club.division ?? 1,
+    culture: club.culture ?? CLUB_TEMPLATES.find((t) => t.name === club.name)?.culture,
   }));
 
   const world: LeagueWorld = {
@@ -327,7 +328,7 @@ export function migrateSave(save: SaveGameData): SaveGameData {
         let clubId = `club-${nextNumber++}`;
         while (existingIds.has(clubId)) clubId = `club-${nextNumber++}`;
         existingIds.add(clubId);
-        const roster = createClubRoster(rng, clubId, tpl.tier);
+        const roster = createClubRoster(rng, clubId, tpl.tier, tpl.culture);
         world.clubs.push({
           id: clubId,
           name: tpl.name,
@@ -338,6 +339,7 @@ export function migrateSave(save: SaveGameData): SaveGameData {
           defaultTactics: buildDefaultTactics(roster),
           budget: defaultBudgetForTier(tpl.tier),
           trainingFocus: 'balanced',
+          culture: tpl.culture,
         });
       }
       division2Clubs = world.clubs.filter((c) => c.division === 2);
