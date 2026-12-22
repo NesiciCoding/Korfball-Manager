@@ -78,6 +78,8 @@ export interface Player {
   contractEnd?: number;
   /** Agreed wage (thousands of euros per round). Overrides the wage formula when set. */
   wage?: number;
+  /** Personal training focus. When unset, the player follows the club focus. */
+  trainingFocus?: TrainingFocus;
 }
 
 export interface ClubIdentity {

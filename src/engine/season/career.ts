@@ -573,10 +573,12 @@ export interface ConditionReport {
 
 /** Weekly training progress for one club (called after every round). */
 export function applyWeeklyTraining(club: Club, rng: SeededRng, report?: ConditionReport): void {
-  const focus = club.trainingFocus ?? 'balanced';
+  const squadFocus = club.trainingFocus ?? 'balanced';
   const g = TUNING.growth;
   for (const p of club.roster) {
     if (p.injuryMatches > 0) continue;
+    // A personal training plan overrides the club focus for this player.
+    const focus = p.trainingFocus ?? squadFocus;
     const ageFactor =
       p.age <= 23
         ? g.weeklyAgeFactorNarrow
@@ -658,9 +660,10 @@ export function applyPostMatchConditions(
   }
 
   for (const club of world.clubs) {
-    const focus = club.trainingFocus ?? 'balanced';
+    const squadFocus = club.trainingFocus ?? 'balanced';
 
     for (const p of club.roster) {
+      const focus = p.trainingFocus ?? squadFocus;
       // Recovery between rounds (once per round).
       if (fullRound) {
         p.fitness = clamp(p.fitness + (focus === 'fitness' ? inj.fitnessFocusRecovery : inj.restRecovery), 0, 100);
@@ -988,7 +991,7 @@ export function advanceWorldToNextSeason(
     const focus = club.trainingFocus ?? 'balanced';
     const roster: Player[] = [];
     club.roster.forEach((p, idx) => {
-      const aged = developForNewSeason(p, focus, rng);
+      const aged = developForNewSeason(p, p.trainingFocus ?? focus, rng);
       if (aged.age >= g.retireAge) {
         // Veteran retires and a youth prospect takes the squad slot.
         const youth = generatePlayer(
