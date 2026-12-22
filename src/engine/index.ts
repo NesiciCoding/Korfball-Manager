@@ -14,6 +14,7 @@ export * from './season/superCup';
 export * from './season/promotionPlayoff';
 export * from './season/news';
 export * from './season/honours';
+export * from './season/manager';
 export * from './season/standings';
 export * from './season/career';
 export * from './season/scouting';

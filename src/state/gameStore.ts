@@ -4,6 +4,8 @@ import {
   advancePlayoffsToFinal,
   advanceWorldToNextSeason,
   applyBoardBonus,
+  applyManagerMatch,
+  applyManagerSeason,
   applyPostMatchConditions,
   applyRoundEconomy,
   applySeasonPrizeMoney,
@@ -12,6 +14,7 @@ import {
   buildScoutReport,
   computeSeasonAwards,
   computeStandings,
+  createManagerCareer,
   cupTargetMet,
   defaultBudgetForTier,
   ensureClubAvailable,
@@ -19,6 +22,7 @@ import {
   facilityLevel,
   facilityUpgradeCost,
   findAiBuyer,
+  generateJobOffers,
   generateLeagueWorld,
   generatePlayoffBracket,
   generateTransferMarket,
@@ -55,6 +59,7 @@ import type {
   ConditionReport,
   DifficultyId,
   Fixture,
+  JobOffer,
   LeagueCompetition,
   LeagueWorld,
   MatchResult,
@@ -285,6 +290,10 @@ interface GameStoreState {
   upgradeFacility: () => Promise<{ ok: boolean; message: string }>;
   /** Takes a new job at a lower club after the board has sacked the manager. */
   takeJobAtClub: (clubId: string) => Promise<void>;
+  /** Accepts an end-of-season job offer from a bigger club. */
+  acceptJobOffer: (clubId: string) => Promise<{ ok: boolean; message: string }>;
+  /** Stays at the current club and clears the end-of-season job offers. */
+  dismissJobOffers: () => Promise<void>;
   startNextSeason: () => Promise<void>;
   getScoutReport: () => ReturnType<typeof buildScoutReport> | null;
   getSeasonAwards: () => ReturnType<typeof computeSeasonAwards>;
@@ -376,6 +385,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       sacked: false,
       seasonStartAttributes: snapshotAttributes(chosenClub),
       onboarding: { squadViewed: false, tacticsSaved: false, firstMatchPlayed: false },
+      managerCareer: createManagerCareer(chosenClub.tier),
+      jobOffers: [],
     };
     await putSaveGame(save);
     const saveSlots = await listSaveSlots();
@@ -681,12 +692,54 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       boardCupTargetRound: getBoardCupTarget(club),
       seasonStartAttributes: snapshotAttributes(club),
       roundReview: undefined,
+      jobOffers: [],
       updatedAt: new Date().toISOString(),
     };
     await putSaveGame(updatedSave);
     set({
       activeSave: updatedSave,
       statusMessage: `You are the new manager of ${club.name}. The board gives you a fresh start.`,
+    });
+  },
+
+  acceptJobOffer: async (clubId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const offer = (save.jobOffers ?? []).find((o) => o.clubId === clubId);
+    if (!offer) return { ok: false, message: 'That job offer is no longer available.' };
+    const club = save.world.clubs.find((c) => c.id === clubId);
+    if (!club) return { ok: false, message: 'Club not found.' };
+    const updatedSave: SaveGameData = {
+      ...save,
+      managedClubId: clubId,
+      sacked: false,
+      boardConfidence: TUNING.economy.confidenceAfterNewJob,
+      boardTargetPosition: getBoardTarget(club, save.difficulty ?? 'normal', divisionSize(save.world, club.division)),
+      boardCupTargetRound: getBoardCupTarget(club),
+      seasonStartAttributes: snapshotAttributes(club),
+      roundReview: undefined,
+      jobOffers: [],
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `You accepted the job at ${club.name}. The board gives you a fresh start.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  dismissJobOffers: async () => {
+    const save = get().activeSave;
+    if (!save || !(save.jobOffers && save.jobOffers.length > 0)) return;
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    const updatedSave: SaveGameData = {
+      ...save,
+      jobOffers: [],
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    set({
+      activeSave: updatedSave,
+      statusMessage: club ? `You stay with ${club.name}.` : 'You stay with your club.',
     });
   },
 
@@ -741,6 +794,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       matchSummaries: {},
       seasonHistory: save.seasonHistory ?? [],
       transferMarket: market,
+      jobOffers: [],
       boardTargetPosition: nextManagedClub
         ? getBoardTarget(nextManagedClub, save.difficulty ?? 'normal', divisionSize(nextWorld, nextManagedClub.division))
         : save.boardTargetPosition,
@@ -842,6 +896,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const managedId = save.managedClubId;
     const clubMap = new Map(world.clubs.map((c) => [c.id, c]));
     const managedClub = clubMap.get(managedId);
+    // Manager career: every match of the managed club counts for the win record and reputation.
+    let nextManagerCareer = save.managerCareer ?? createManagerCareer(managedClub?.tier ?? 1);
+    if (result.homeClubId === managedId || result.awayClubId === managedId) {
+      const managedGoals = result.homeClubId === managedId ? result.homeGoals : result.awayGoals;
+      const opponentGoals = result.homeClubId === managedId ? result.awayGoals : result.homeGoals;
+      nextManagerCareer = applyManagerMatch(
+        nextManagerCareer,
+        managedGoals > opponentGoals ? 'win' : managedGoals === opponentGoals ? 'draw' : 'loss',
+      );
+    }
+    let nextJobOffers: JobOffer[] = save.jobOffers ?? [];
     // AI clubs get a fit squad (and valid tactics) before their fixture is simulated.
     const ensureAvailable = (club: Club) => {
       if (club.id !== managedId) ensureClubAvailable(club);
@@ -1214,6 +1279,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             ? superCupNow.fixture.homeClubId
             : superCupNow.fixture.awayClubId
           : undefined;
+      // Manager season record: targets, trophies, promotion and new job offers from bigger clubs.
+      const managedDivisionChampion = standingsByDivision.get(managedDivision)?.[0]?.clubId;
+      const leagueTitle = managedDivision === 1 ? champion === managedId : managedDivisionChampion === managedId;
+      const cupWin = cupNow?.cup.winnerClubId === managedId;
+      const superCupWin = superCupWinnerClubId === managedId;
+      nextManagerCareer = applyManagerSeason(nextManagerCareer, {
+        leagueTargetMet: targetMet,
+        cupTargetMet: boardCupTargetMet,
+        leagueTitle,
+        cupWin,
+        superCupWin,
+        promoted: managedPromoted,
+      });
+      nextJobOffers = sackedAfterSeason ? [] : generateJobOffers(nextManagerCareer, world, managedId);
       // Season top scorers with names, for the all-time records.
       const scorerLookup = new Map<string, { name: string; clubName: string }>();
       for (const c of world.clubs) {
@@ -1339,6 +1418,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       roundReview,
       boardConfidence: confidenceAfterSeason ?? save.boardConfidence ?? TUNING.economy.confidenceStart,
       sacked: sackedAfterSeason ?? save.sacked ?? false,
+      managerCareer: nextManagerCareer,
+      jobOffers: nextJobOffers,
       version: SAVE_VERSION,
       updatedAt: new Date().toISOString(),
     };
