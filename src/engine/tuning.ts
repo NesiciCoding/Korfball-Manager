@@ -158,6 +158,30 @@ export const TUNING = {
     seasonAgeFactorVeteran: 0.45,
     retireAge: 36,
   },
+  traits: {
+    /** Chance a player gets a second trait. */
+    secondTraitChance: 0.35,
+    /** Relative weights for the rarity of each trait. */
+    weights: {
+      leader: 10,
+      hothead: 16,
+      set_piece_specialist: 13,
+      injury_prone: 16,
+      mentor: 11,
+    } as Record<string, number>,
+    /** Extra morale per round for every fit player in a club with a leader. */
+    leaderMoraleBonus: 1,
+    /** Renewal wage demand multiplier for a leader. */
+    leaderWageMultiplier: 0.95,
+    /** Extra foul risk for a hothead defender (0.35 = +35%). */
+    hotheadFoulRisk: 0.35,
+    /** Extra penalty/free-pass probability for a set-piece specialist. */
+    setPieceBonus: 0.06,
+    /** Extra injury risk for an injury-prone player (0.6 = +60%). */
+    injuryProneRisk: 0.6,
+    /** Extra training/development for young players with a mentor (0.3 = +30%). */
+    mentorGrowthBonus: 0.3,
+  },
   manager: {
     /** Starting reputation = base + club tier * perTier (0-100). */
     startReputationBase: 25,

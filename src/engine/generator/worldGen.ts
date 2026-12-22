@@ -5,6 +5,7 @@ import { buildDefaultTactics } from '../season/aiManager';
 import { generateDoubleRoundRobin, leagueFixturePrefix } from '../season/scheduler';
 import { generateCup } from '../season/cup';
 import { generateContinentalCup, selectContinentalParticipants } from '../season/continentalCup';
+import { generatePlayerTraits } from '../traits';
 import { SECOND_DIVISION_NAME, divisionCompetitionId } from '../season/competitions';
 import type {
   Club,
@@ -118,6 +119,7 @@ export function generatePlayer(
     form: rng.int(44, 58),
     morale: rng.int(55, 76),
     injuryMatches: 0,
+    traits: generatePlayerTraits(id),
   };
 }
 

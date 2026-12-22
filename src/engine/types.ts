@@ -56,6 +56,13 @@ export interface PlayerAttributes {
   teamwork: number;
 }
 
+export type PlayerTrait =
+  | 'leader'
+  | 'hothead'
+  | 'set_piece_specialist'
+  | 'injury_prone'
+  | 'mentor';
+
 export interface Player {
   id: string;
   firstName: string;
@@ -82,6 +89,8 @@ export interface Player {
   wage?: number;
   /** Personal training focus. When unset, the player follows the club focus. */
   trainingFocus?: TrainingFocus;
+  /** Personality traits (one or two per player). */
+  traits?: PlayerTrait[];
 }
 
 export interface ClubIdentity {

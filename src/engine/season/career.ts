@@ -2,6 +2,12 @@ import { LEAGUE_DEFAULTS } from '../constants';
 import { clamp, SeededRng } from '../rng';
 import { getOverallRating, validateTeamTactics } from '../match/tactics';
 import { buildDefaultTactics } from './aiManager';
+import {
+  injuryRiskMultiplier,
+  leaderMoraleBonus,
+  leaderWageMultiplier,
+  mentorDevelopmentMultiplier,
+} from '../traits';
 import { generateDoubleRoundRobin, leagueFixturePrefix } from './scheduler';
 import { getDifficulty, TUNING } from '../tuning';
 import { getLeagueCompetitions } from './competitions';
@@ -200,7 +206,11 @@ export function renewalWageDemand(player: Player, division = 1, stats?: PlayerSe
   // Unhappy players drive a harder bargain.
   const moraleMultiplier =
     player.morale < TUNING.morale.lowThreshold ? TUNING.morale.lowWageMultiplier : 1;
-  return Math.max(roundWage(current), roundWage(base * seasonMultiplier * moraleMultiplier));
+  const traitMultiplier = leaderWageMultiplier(player);
+  return Math.max(
+    roundWage(current),
+    roundWage(base * seasonMultiplier * moraleMultiplier * traitMultiplier),
+  );
 }
 
 /** Returns a renewed copy of the player with a new wage and contract end season. */
@@ -628,7 +638,9 @@ export function applyWeeklyTraining(club: Club, rng: SeededRng, report?: Conditi
       if (ovr < p.potential) {
         const moraleFactor =
           p.morale < TUNING.morale.lowThreshold ? TUNING.morale.lowTrainingMultiplier : 1;
-        const chance = g.weeklyTrainChance * focusGrowthMultiplier(focus, p.age) * ageFactor * moraleFactor;
+        const mentorFactor = mentorDevelopmentMultiplier(club, p);
+        const chance =
+          g.weeklyTrainChance * focusGrowthMultiplier(focus, p.age) * ageFactor * moraleFactor * mentorFactor;
         if (rng.chance(chance)) {
           const keys = focusKeys(focus);
           const key = rng.pick(keys);
@@ -753,7 +765,8 @@ export function applyPostMatchConditions(
             : p.fitness < inj.midFitnessBelow
               ? inj.riskMidFitness
               : inj.riskOkFitness;
-        const injuryRoll = risk * (focus === 'fitness' ? inj.fitnessFocusMultiplier : 1);
+        const injuryRoll =
+          risk * (focus === 'fitness' ? inj.fitnessFocusMultiplier : 1) * injuryRiskMultiplier(p);
         if (rng.chance(injuryRoll)) {
           p.injuryMatches = rng.int(inj.minMatches, inj.maxMatches);
           p.morale = Math.round(clamp(p.morale - 8, moraleCfg.min, moraleCfg.max));
@@ -773,7 +786,18 @@ export function applyPostMatchConditions(
       }
     }
 
-    if (fullRound) applyWeeklyTraining(club, rng, report);
+    if (fullRound) {
+      const moraleBoost = leaderMoraleBonus(club);
+      if (moraleBoost > 0) {
+        const moraleCfg = TUNING.morale;
+        for (const p of club.roster) {
+          // The leader only lifts team-mates who played this round; bench players keep their bench effect.
+          if (!played.has(p.id) || p.injuryMatches > 0) continue;
+          p.morale = Math.round(clamp(p.morale + moraleBoost, moraleCfg.min, moraleCfg.max));
+        }
+      }
+      applyWeeklyTraining(club, rng, report);
+    }
   }
 }
 
@@ -918,7 +942,12 @@ export function computeSeasonAwards(
   return awards;
 }
 
-function developForNewSeason(player: Player, focus: TrainingFocus, rng: SeededRng): Player {
+function developForNewSeason(
+  player: Player,
+  focus: TrainingFocus,
+  rng: SeededRng,
+  mentorMultiplier = 1,
+): Player {
   const next: Player = structuredClone(player);
   const g = TUNING.growth;
   next.age += 1;
@@ -943,7 +972,13 @@ function developForNewSeason(player: Player, focus: TrainingFocus, rng: SeededRn
   if (ovr < next.potential && ageFactor > 0) {
     const points = Math.max(
       1,
-      Math.round((next.potential - ovr) * g.seasonDevelopRate * ageFactor * focusGrowthMultiplier(focus, next.age)),
+      Math.round(
+        (next.potential - ovr) *
+          g.seasonDevelopRate *
+          ageFactor *
+          focusGrowthMultiplier(focus, next.age) *
+          mentorMultiplier,
+      ),
     );
     const keys = focusKeys(focus);
     for (let i = 0; i < points; i++) {
@@ -1039,7 +1074,12 @@ export function advanceWorldToNextSeason(
     const focus = club.trainingFocus ?? 'balanced';
     const roster: Player[] = [];
     club.roster.forEach((p, idx) => {
-      const aged = developForNewSeason(p, p.trainingFocus ?? focus, rng);
+      const aged = developForNewSeason(
+        p,
+        p.trainingFocus ?? focus,
+        rng,
+        mentorDevelopmentMultiplier(club, p),
+      );
       if (aged.age >= g.retireAge) {
         // Veteran retires and a youth prospect takes the squad slot.
         const youth = generatePlayer(

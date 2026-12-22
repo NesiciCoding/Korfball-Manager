@@ -2,6 +2,7 @@ export * from './types';
 export * from './constants';
 export * from './tuning';
 export * from './rng';
+export * from './traits';
 export * from './match/tactics';
 export * from './match/setPieces';
 export * from './match/commentary';

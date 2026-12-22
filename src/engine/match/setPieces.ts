@@ -1,5 +1,6 @@
 import { BALANCE, COURT, KORF_POSITIONS } from '../constants';
 import { clamp, SeededRng } from '../rng';
+import { setPieceBonus } from '../traits';
 import type {
   DefenseStyle,
   FreePassPlay,
@@ -59,11 +60,13 @@ export function resolvePenalty(
   const formDelta = (shooter.form - 50) * 0.0022;
   const clutchPenalty = isClutch ? -0.045 : 0;
 
+  const specialist = setPieceBonus(shooter);
   const raw =
     BALANCE.PENALTY_BASE_RATE +
     ((shooting * 0.55 + composure * 0.45 - 55) * 0.0042) +
     formDelta +
-    clutchPenalty;
+    clutchPenalty +
+    specialist;
 
   const probability = clamp(raw * fatigue * homeEdge, 0.48, 0.94);
   const scored = rng.chance(probability);
@@ -218,6 +221,7 @@ export function resolveFreePassPlay(
     };
   }
 
+  baseShot += setPieceBonus(taker.player) + setPieceBonus(shooter.player);
   const staminaFactor =
     BALANCE.MIN_STAMINA_EFFECT + (1 - BALANCE.MIN_STAMINA_EFFECT) * (shooter.stamina / 100);
   const contestedMod = wasFreeShot ? 1.0 : 0.62;
