@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   buildDefaultTactics,
   getOverallRating,
+  swapLineup,
   validateTeamTactics,
 } from '../../engine';
 import type {
@@ -96,41 +97,9 @@ export function TacticsView() {
       return;
     }
 
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const next = structuredClone(prev);
-
-      if (from.zone !== 'bench' && to.zone !== 'bench') {
-        const fromArr = next[from.zone].playerIds;
-        const toArr = next[to.zone].playerIds;
-        const fi = fromArr.indexOf(from.playerId);
-        const ti = toArr.indexOf(to.playerId);
-        if (fi === -1 || ti === -1) return prev;
-        fromArr[fi] = to.playerId;
-        toArr[ti] = from.playerId;
-
-        const fromRole = next[from.zone].roles[from.playerId] ?? pFrom.preferredRole;
-        const toRole = next[to.zone].roles[to.playerId] ?? pTo.preferredRole;
-        delete next[from.zone].roles[from.playerId];
-        delete next[to.zone].roles[to.playerId];
-        next[from.zone].roles[to.playerId] = fromRole;
-        next[to.zone].roles[from.playerId] = toRole;
-      } else {
-        // Vak <-> Bench swap.
-        const vakSlot = from.zone !== 'bench' ? from : to;
-        const benchSlot = from.zone === 'bench' ? from : to;
-        if (vakSlot.zone === 'bench') return prev;
-        const vakArr = next[vakSlot.zone].playerIds;
-        const idx = vakArr.indexOf(vakSlot.playerId);
-        if (idx === -1) return prev;
-        const keptRole = next[vakSlot.zone].roles[vakSlot.playerId] ?? playerMap.get(benchSlot.playerId)!.preferredRole;
-        vakArr[idx] = benchSlot.playerId;
-        delete next[vakSlot.zone].roles[vakSlot.playerId];
-        next[vakSlot.zone].roles[benchSlot.playerId] = keptRole;
-      }
-
-      return next;
-    });
+    const swapped = swapLineup(draft, pFrom, pTo);
+    if (!swapped) return;
+    setDraft(swapped);
 
     setDirty(true);
     setPickedSlot(null);

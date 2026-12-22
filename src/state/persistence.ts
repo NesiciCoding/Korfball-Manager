@@ -20,6 +20,7 @@ import type {
   LoanDeal,
   TransferNegotiation,
 } from '../engine';
+import type { PlayerRole, SquadViewId } from '../engine';
 import {
   buildDefaultTactics,
   CLUB_TEMPLATES,
@@ -121,7 +122,17 @@ export interface DashboardWidgets {
   recentResults: boolean;
 }
 
+/** A named filter set of the Squad screen. */
+export interface SquadSavedView {
+  name: string;
+  view: SquadViewId;
+  search: string;
+  gender: 'ALL' | 'F' | 'M';
+  role: 'ALL' | PlayerRole;
+}
+
 export interface UserSettings {
+  squadViews?: SquadSavedView[];
   theme: ThemeId;
   density: DensityMode;
   showGenderSymbols: boolean;
