@@ -9,7 +9,7 @@ The match engine simulates indoor korfball on an official 40 × 20 m court with 
 - **Two divisions with promotion and relegation.** 10 clubs per division play a double round robin of 18 rounds. The top 4 of the Premier League play semi-finals and a Grand Final. The 8th club of the Premier League plays the 3rd club of the Eerste Divisie in a promotion play-off. The bottom two of the Premier League go down.
 - **National Cup and Super Cup.** All 20 clubs enter the National Cup. The cup winner meets the league champion in the Super Cup that opens the next season.
 - **Tactics.** Pick players for each vak, choose attack and defence styles, set the sliders and pick your free-pass plays. Live matches and quick-sim use the same engine.
-- **Squad and training.** Weekly training focus (balanced, attack, defence, fitness or youth), player form, growth, aging and injuries.
+- **Squad and training.** Weekly training focus (balanced, attack, defence, fitness or youth), player form, morale, growth, aging and injuries. Morale rises with wins and match time, falls when good players sit on the bench or the team keeps losing, and low morale hurts form, training and contract talks.
 - **Transfers and contracts.** Sign free agents, sell players, and get bids from AI clubs for your players. Players have contracts with an end season, can ask for a higher wage after a strong season, and leave for free when a contract runs out unless you renew it. AI clubs renew or release their own players too.
 - **Club economy.** Home match and gate income, attendance based on club tier and facility level, sponsor income, prize money, board bonuses, and player wages that scale with the division.
 - **Board and career.** The board sets a league target and a cup target every season. Results change the board confidence. Low confidence gives a warning. Zero confidence means a sacking, after which you can take a job at another club.
@@ -61,12 +61,13 @@ src/
 
 ## Tests
 
-`npm run test` runs 47 tests in 9 files. The suites cover:
+`npm run test` runs 51 tests in 10 files. The suites cover:
 
 - rules and the match engine balance
 - the fixture scheduler and the cup
 - career flows: wages, contracts, training, injuries, youth intake, AI facility upgrades, promotion and relegation, the promotion play-off, board confidence and sacking, honours and news
 - player contracts: end seasons, renewal wage demands after strong seasons, free-agent exits, AI renewals and save migration
+- player morale: playing time, wins and losses, losing runs, bench time for good players, low-morale form and renewal effects
 - season-end store flows: the promotion play-off history patch, a sacking and a new job, and the youth intake news
 - a five-season economy health check for both divisions, with two seeds by default
 - a ten-season player quality soak test: average rating per division, retirements, youth intake and AI squad sizes
