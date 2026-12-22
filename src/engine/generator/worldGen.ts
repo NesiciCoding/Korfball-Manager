@@ -181,6 +181,7 @@ export function generateLeagueWorld(
       budget: TUNING.economy.budgetBase + tpl.tier * TUNING.economy.budgetPerTier,
       trainingFocus: 'balanced',
       facilityLevel: 1,
+      culture: tpl.culture,
     };
     clubs.push(club);
   });
