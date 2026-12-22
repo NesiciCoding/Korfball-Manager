@@ -1,6 +1,7 @@
 import { clamp, SeededRng } from '../rng';
 import { getOverallRating } from '../match/tactics';
 import { generatePlayer } from '../generator/worldGen';
+import { scoutAccuracyBonus, staffRating } from './staff';
 import { TUNING } from '../tuning';
 import type {
   Club,
@@ -97,14 +98,18 @@ function hashText(text: string): number {
  * Better academy levels give a narrower potential range and slightly better players.
  */
 export function generateYouthProspects(
-  club: Pick<Club, 'id' | 'tier' | 'academyLevel'>,
+  club: Pick<Club, 'id' | 'tier' | 'academyLevel' | 'staff'>,
   worldSeed: number,
   season: number,
 ): YouthProspect[] {
   const level = academyLevel(club);
   const rng = new SeededRng((worldSeed ^ (season * 2654435761) ^ hashText(club.id)) >>> 0);
-  const count = TUNING.academy.scoutProspects + (level >= 4 ? 1 : 0);
-  const error = scoutingPotentialError(level);
+  const scoutRating = staffRating(club, 'scout');
+  const count =
+    TUNING.academy.scoutProspects +
+    (level >= 4 ? 1 : 0) +
+    (scoutRating >= 4 ? 1 : 0);
+  const error = Math.max(2, scoutingPotentialError(level) - scoutAccuracyBonus(club));
   const roles: readonly PlayerRole[] = ['shooter', 'rebounder', 'playmaker', 'allrounder'];
   const qualityTier = clamp(club.tier + Math.max(0, Math.floor((level - 1) / 2)), 1, 5);
   const prospects: YouthProspect[] = [];

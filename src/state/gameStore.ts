@@ -35,6 +35,7 @@ import {
   generateSponsorOffers,
   hasActiveBoardPromise,
   resolveBoardRequest,
+  STAFF_ROLES,
   TRAINING_OPTIONS,
   buildScoutReport,
   computeSeasonAwards,
@@ -51,6 +52,7 @@ import {
   generateJobOffers,
   generateLeagueWorld,
   generatePlayoffBracket,
+  generateStaffCandidates,
   generateTransferMarket,
   generateYouthProspects,
   getBoardCupTarget,
@@ -136,6 +138,7 @@ export type NavTab =
   | 'transfers'
   | 'finances'
   | 'academy'
+  | 'staff'
   | 'league'
   | 'history'
   | 'help'
@@ -336,6 +339,10 @@ interface GameStoreState {
   signYouthProspect: (prospectId: string) => Promise<{ ok: boolean; message: string }>;
   /** Plays a youth match for the U23 players without using a first-team round. */
   playYouthMatch: () => Promise<{ ok: boolean; message: string }>;
+  /** Hires one of the season's staff candidates into their role. */
+  hireStaff: (candidateId: string) => Promise<{ ok: boolean; message: string }>;
+  /** Fires a staff member from the club. */
+  fireStaff: (staffId: string) => Promise<{ ok: boolean; message: string }>;
   /** Makes a transfer offer for another club's player; the club can accept, counter or decline. */
   makeTransferOffer: (playerId: string, fee: number) => Promise<{ ok: boolean; message: string }>;
   /** Accepts an AI club's counter offer for a player. */
@@ -921,6 +928,84 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     };
     await putSaveGame(updatedSave);
     const message = `Youth match: ${outcome.goalsFor}-${outcome.goalsAgainst} (${outcome.result}). ${outcome.playersUsed} U${TUNING.academy.youthMatchMaxAge} players played, ${outcome.gains.length} attribute gain${outcome.gains.length === 1 ? '' : 's'}.`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  hireStaff: async (candidateId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const season = save.world.seasonNumber;
+    const candidate = generateStaffCandidates(save.world.seed, season).find(
+      (c) => c.id === candidateId,
+    );
+    if (!candidate) {
+      return { ok: false, message: 'That staff candidate is no longer available.' };
+    }
+    const label = STAFF_ROLES.find((r) => r.id === candidate.role)?.label ?? candidate.role;
+    const existing = (club.staff ?? []).find((s) => s.role === candidate.role);
+    if (existing) {
+      return {
+        ok: false,
+        message: `You already have a ${label}: ${existing.name}. Fire them first.`,
+      };
+    }
+    const budget = club.budget ?? defaultBudgetForTier(club.tier);
+    if (budget < candidate.weeklyWage) {
+      return {
+        ok: false,
+        message: `Not enough budget for the weekly wage. Need €${candidate.weeklyWage}k, have €${budget}k.`,
+      };
+    }
+    const nextStaff = [
+      ...(club.staff ?? []),
+      {
+        id: candidate.id,
+        role: candidate.role,
+        name: candidate.name,
+        rating: candidate.rating,
+        weeklyWage: candidate.weeklyWage,
+      },
+    ];
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id ? { ...c, staff: nextStaff } : c,
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Hired ${candidate.name} as ${label} (rating ${candidate.rating}/5, €${candidate.weeklyWage}k per round).`;
+    set({ activeSave: updatedSave, statusMessage: message });
+    return { ok: true, message };
+  },
+
+  fireStaff: async (staffId) => {
+    const save = get().activeSave;
+    if (!save) return { ok: false, message: 'No active save.' };
+    const club = save.world.clubs.find((c) => c.id === save.managedClubId);
+    if (!club) return { ok: false, message: 'Managed club not found.' };
+    const member = (club.staff ?? []).find((s) => s.id === staffId);
+    if (!member) return { ok: false, message: 'Staff member not found.' };
+    const label = STAFF_ROLES.find((r) => r.id === member.role)?.label ?? member.role;
+    const nextStaff = (club.staff ?? []).filter((s) => s.id !== staffId);
+    const updatedSave: SaveGameData = {
+      ...save,
+      world: {
+        ...save.world,
+        clubs: save.world.clubs.map((c) =>
+          c.id === club.id ? { ...c, staff: nextStaff } : c,
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await putSaveGame(updatedSave);
+    const message = `Released ${member.name} (${label}).`;
     set({ activeSave: updatedSave, statusMessage: message });
     return { ok: true, message };
   },
@@ -1907,6 +1992,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const managedSponsorIncome = economy.sponsorByClub[managedId] ?? 0;
     const managedMatchIncome = economy.matchIncomeByClub[managedId] ?? 0;
     const managedUpkeep = economy.upkeepByClub[managedId] ?? 0;
+    const managedStaffWages = economy.staffWagesByClub[managedId] ?? 0;
 
     // Record season history, awards and prize money once the managed division
     // is decided (Grand Final in Division 1, final table in lower divisions).
@@ -2236,6 +2322,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       promiseResults: boardPromiseResults,
       matchIncome: managedMatchIncome,
       upkeep: managedUpkeep,
+      staffWages: managedStaffWages,
       sponsorDealResults,
       sponsorDealNet,
     };

@@ -351,6 +351,11 @@ export function DashboardView() {
                 <div>
                   Wages paid: <strong>€{roundReview.wagesPaid}k</strong>
                 </div>
+                {roundReview.staffWages !== undefined && roundReview.staffWages > 0 && (
+                  <div>
+                    Staff wages: <strong>€{roundReview.staffWages}k</strong>
+                  </div>
+                )}
                 {roundReview.upkeep !== undefined && roundReview.upkeep > 0 && (
                   <div>
                     Facility upkeep: <strong>€{roundReview.upkeep}k</strong>
