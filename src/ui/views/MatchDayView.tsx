@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { SLIDER_HINTS } from '../sliderHints';
 import {
   homeCrowd,
   venueEffects,
@@ -475,7 +476,7 @@ export function MatchDayView() {
             <div className="min-w-0">
               <div className="truncate text-sm font-extrabold">{homeClub.name}</div>
               <div className="text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
-                Att: {live.homeAttackVak.toUpperCase()} · Subs {live.teamStats.home.substitutionsUsed}/{RULES.MAX_SUBSTITUTIONS} · TO {live.teamStats.home.timeoutsUsed}/{RULES.MAX_TIMEOUTS}
+                Attacking: Vak {live.homeAttackVak.slice(-1)} · Subs {live.teamStats.home.substitutionsUsed}/{RULES.MAX_SUBSTITUTIONS} · Timeouts {live.teamStats.home.timeoutsUsed}/{RULES.MAX_TIMEOUTS}
               </div>
             </div>
           </div>
@@ -524,7 +525,7 @@ export function MatchDayView() {
                   }}
                   title="25-second indoor shot clock"
                 >
-                  SC {live.shotClock}
+                  Shot clock {live.shotClock}
                 </span>
                 {live.phase === 'timeout' && (
                   <span
@@ -532,7 +533,7 @@ export function MatchDayView() {
                     style={{ backgroundColor: 'var(--km-accent)', color: 'var(--km-accent-ink)' }}
                     title="Timeout stoppage: match clock is stopped"
                   >
-                    TO {formatClock(live.timeoutRemaining)}
+                    Timeout {formatClock(live.timeoutRemaining)}
                   </span>
                 )}
               </div>
@@ -544,7 +545,7 @@ export function MatchDayView() {
             <div className="min-w-0 text-right">
               <div className="truncate text-sm font-extrabold">{awayClub.name}</div>
               <div className="text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
-                Att: {live.awayAttackVak.toUpperCase()} · Subs {live.teamStats.away.substitutionsUsed}/{RULES.MAX_SUBSTITUTIONS} · TO {live.teamStats.away.timeoutsUsed}/{RULES.MAX_TIMEOUTS}
+                Attacking: Vak {live.awayAttackVak.slice(-1)} · Subs {live.teamStats.away.substitutionsUsed}/{RULES.MAX_SUBSTITUTIONS} · Timeouts {live.teamStats.away.timeoutsUsed}/{RULES.MAX_TIMEOUTS}
               </div>
             </div>
             <ClubBadge identity={awayClub.identity} size={38} />
@@ -552,7 +553,18 @@ export function MatchDayView() {
         </div>
 
         {/* Live Momentum Bar */}
-        <div className="mt-2.5 flex items-center gap-2 text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+        <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-x-2 text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+          <span>
+            <strong className="uppercase tracking-wider">Momentum</strong> · from recent goals, steals and offensive rebounds
+          </span>
+          <span className="font-semibold">
+            {homeMom > 55 ? `${homeClub.name} on top` : homeMom < 45 ? `${awayClub.name} on top` : 'Even'}
+          </span>
+        </div>
+        <div
+          role="img"
+          aria-label={`Momentum: ${homeClub.identity.code} ${Math.round(homeMom)}%, ${awayClub.identity.code} ${Math.round(100 - homeMom)}%`}
+          className="mt-1 flex items-center gap-2 text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
           <span className="font-mono font-bold">{homeClub.identity.code}</span>
           <div className="relative h-2 flex-1 overflow-hidden rounded-full" style={{ backgroundColor: awayClub.identity.primaryColor }}>
             <div
@@ -662,7 +674,7 @@ export function MatchDayView() {
           <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
             <span>
               Border ring: <strong style={{ color: 'var(--km-female)' }}>Female (♀)</strong> ·{' '}
-              <strong style={{ color: 'var(--km-male)' }}>Male (♂)</strong> · Yellow halo = ball holder
+              <strong style={{ color: 'var(--km-male)' }}>Male (♂)</strong> · Yellow halo = ball holder · Bar under a player = low energy
             </span>
             <span>40×20m IKF Indoor Taraflex · 2.5m Penalty Area & Free-Pass Circle</span>
           </div>
@@ -790,7 +802,7 @@ export function MatchDayView() {
                     </div>
                   ))}
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="space-y-0.5 text-[10px]">
+                    <label className="space-y-0.5 text-[10px]" title={SLIDER_HINTS.tempo}>
                       <div className="flex justify-between">
                         <span>Tempo</span>
                         <span className="font-mono font-bold">{managedTactics.sliders.tempo}</span>
@@ -804,7 +816,7 @@ export function MatchDayView() {
                         className="w-full accent-amber-500"
                       />
                     </label>
-                    <label className="space-y-0.5 text-[10px]">
+                    <label className="space-y-0.5 text-[10px]" title={SLIDER_HINTS.pressIntensity}>
                       <div className="flex justify-between">
                         <span>Press</span>
                         <span className="font-mono font-bold">{managedTactics.sliders.pressIntensity}</span>
@@ -818,9 +830,9 @@ export function MatchDayView() {
                         className="w-full accent-amber-500"
                       />
                     </label>
-                    <label className="space-y-0.5 text-[10px]">
+                    <label className="space-y-0.5 text-[10px]" title={SLIDER_HINTS.shootingAggression}>
                       <div className="flex justify-between">
-                        <span>Shooting Aggr</span>
+                        <span>Shooting</span>
                         <span className="font-mono font-bold">{managedTactics.sliders.shootingAggression}</span>
                       </div>
                       <input
@@ -832,7 +844,7 @@ export function MatchDayView() {
                         className="w-full accent-amber-500"
                       />
                     </label>
-                    <label className="space-y-0.5 text-[10px]">
+                    <label className="space-y-0.5 text-[10px]" title={SLIDER_HINTS.riskTolerance}>
                       <div className="flex justify-between">
                         <span>Pass Risk</span>
                         <span className="font-mono font-bold">{managedTactics.sliders.riskTolerance}</span>
@@ -887,7 +899,7 @@ export function MatchDayView() {
                       if (!p) return null;
                       return (
                         <option key={p.id} value={p.id}>
-                          [{p.gender}] {p.firstName} {p.lastName} ({oc.stamina}% NRG)
+                          {p.gender === 'F' ? '♀' : '♂'} {p.firstName} {p.lastName} ({Math.round(oc.stamina)}% energy)
                         </option>
                       );
                     })}
@@ -902,7 +914,7 @@ export function MatchDayView() {
                     <option value="">Select same-gender player ON...</option>
                     {eligibleBench.map((p) => (
                       <option key={p.id} value={p.id}>
-                        [{p.gender}] {p.firstName} {p.lastName} ({p.fitness}% FIT)
+                        {p.gender === 'F' ? '♀' : '♂'} {p.firstName} {p.lastName} ({p.fitness}% fitness)
                       </option>
                     ))}
                   </select>
@@ -934,7 +946,7 @@ export function MatchDayView() {
                       return (
                         <label key={def.id} className="flex items-center justify-between gap-2">
                           <span className="truncate font-semibold">
-                            [{def.gender}] {def.firstName} {def.lastName} ({oc.vak === 'vak1' ? 'V1' : 'V2'})
+                            {def.gender === 'F' ? '♀' : '♂'} {def.firstName} {def.lastName} ({oc.vak === 'vak1' ? 'V1' : 'V2'})
                           </span>
                           <select
                             aria-label={`Matchup for ${def.firstName} ${def.lastName}`}
@@ -1024,6 +1036,10 @@ export function MatchDayView() {
             : 'Live Match Stats'}
         </h2>
         <div className="mt-2 grid grid-cols-3 gap-1.5 text-xs">
+          <div className="col-span-3 flex justify-between px-2 text-[11px] font-bold">
+            <span>{homeClub.name}</span>
+            <span>{awayClub.name}</span>
+          </div>
           {[
             ['Shots (FG%)', `${live.teamStats.home.shotsAttempted} (${live.teamStats.home.shotsAttempted ? ((live.teamStats.home.goals / live.teamStats.home.shotsAttempted) * 100).toFixed(0) : 0}%)`, `${live.teamStats.away.shotsAttempted} (${live.teamStats.away.shotsAttempted ? ((live.teamStats.away.goals / live.teamStats.away.shotsAttempted) * 100).toFixed(0) : 0}%)`],
             ['Free Shots Scored/Att', `${live.teamStats.home.freeShotsScored}/${live.teamStats.home.freeShotsAttempted}`, `${live.teamStats.away.freeShotsScored}/${live.teamStats.away.freeShotsAttempted}`],
@@ -1055,13 +1071,13 @@ export function MatchDayView() {
                 <tr>
                   <th className="py-1 pr-2">Club</th>
                   <th className="py-1 pr-2">Player</th>
-                  <th className="py-1 px-1">G</th>
-                  <th className="py-1 px-1.5 text-right">Gls</th>
-                  <th className="py-1 px-1.5 text-right">Sh</th>
-                  <th className="py-1 px-1.5 text-right">Ast</th>
-                  <th className="py-1 px-1.5 text-right">Reb</th>
-                  <th className="py-1 px-1.5 text-right">Stl</th>
-                  <th className="py-1 pl-2 text-right">Rtg</th>
+                  <th className="py-1 px-1" title="Gender">G</th>
+                  <th className="py-1 px-1.5 text-right" title="Goals">Gls</th>
+                  <th className="py-1 px-1.5 text-right" title="Shots">Sh</th>
+                  <th className="py-1 px-1.5 text-right" title="Assists">Ast</th>
+                  <th className="py-1 px-1.5 text-right" title="Rebounds">Reb</th>
+                  <th className="py-1 px-1.5 text-right" title="Steals">Stl</th>
+                  <th className="py-1 pl-2 text-right" title="Match rating out of 10">Rtg</th>
                 </tr>
               </thead>
               <tbody>

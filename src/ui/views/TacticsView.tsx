@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SLIDER_HINTS } from '../sliderHints';
 import {
   buildDefaultTactics,
   getOverallRating,
@@ -298,10 +299,13 @@ export function TacticsView() {
             >
               {ATTACK_STYLES.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.label} — {s.tip}
+                  {s.label}
                 </option>
               ))}
             </select>
+            <span className="block text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+              {ATTACK_STYLES.find((s) => s.id === vt.attackStyle)?.tip}
+            </span>
           </label>
 
           <label className="block space-y-1">
@@ -322,10 +326,13 @@ export function TacticsView() {
             >
               {DEFENSE_STYLES.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.label} — {s.tip}
+                  {s.label}
                 </option>
               ))}
             </select>
+            <span className="block text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+              {DEFENSE_STYLES.find((s) => s.id === vt.defenseStyle)?.tip}
+            </span>
           </label>
 
           <label className="block space-y-1">
@@ -350,6 +357,9 @@ export function TacticsView() {
                 </option>
               ))}
             </select>
+            <span className="block text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+              {FREE_PASS_PLAYS.find((s) => s.id === vt.preferredFreePass)?.tip}
+            </span>
           </label>
           <p className="text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
             Penalty (2.5m) takers are not set here. By rule, the player who was fouled takes the penalty.
@@ -443,6 +453,9 @@ export function TacticsView() {
                     {value}
                   </span>
                 </div>
+                <span className="block text-[10px]" style={{ color: 'var(--km-text-muted)' }}>
+                  {SLIDER_HINTS[key]}
+                </span>
                 <input
                   type="range"
                   min={0}

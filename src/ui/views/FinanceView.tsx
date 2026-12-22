@@ -136,7 +136,7 @@ export function FinanceView() {
           {review ? (
             <div className="mt-2 space-y-1 text-xs">
               <div className="flex justify-between">
-                <span>Match income</span>
+                <span>Match income (excl. tickets)</span>
                 <strong>€{review.matchIncome ?? 0}k</strong>
               </div>
               <div className="flex justify-between">
@@ -149,7 +149,7 @@ export function FinanceView() {
               </div>
               <div className="flex justify-between">
                 <span>Hospitality and hall hire</span>
-                <strong>€{review.venueIncome ?? 0}k</strong>
+                <strong>{(review.venueIncome ?? 0) < 0 ? '-' : ''}€{Math.abs(review.venueIncome ?? 0)}k</strong>
               </div>
               <div className="flex justify-between">
                 <span>Merchandise</span>

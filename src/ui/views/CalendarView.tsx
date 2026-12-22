@@ -95,12 +95,16 @@ export function CalendarView() {
               Training camp · €{TUNING.calendar.campCost}k
             </ActionButton>
             {calendar.campDone && <span className="ml-2 text-xs">Camp held.</span>}
+            {!calendar.campDone && !isCampOpen(activeSave) && (
+              <span className="ml-2 text-xs opacity-70">Can be booked during the winter break.</span>
+            )}
           </div>
         </Card>
       </div>
 
       <Card label="Fixtures">
         <h2 className="text-sm font-extrabold">Fixtures</h2>
+        <p className="text-[11px] opacity-70">🏠 home · ✈️ away · 🏆 National Cup · 🌍 Continental Cup</p>
         <ol className="mt-2 text-xs">
           {Array.from({ length: schedule.totalRegularRounds }, (_, i) => i + 1).map((round) => {
             const f = schedule.fixtures.find((x) => x.round === round && (x.homeClubId === club.id || x.awayClubId === club.id));

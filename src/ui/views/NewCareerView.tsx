@@ -207,7 +207,7 @@ export function NewCareerView() {
                               style={{ backgroundColor: 'var(--km-bg)', color: 'var(--km-accent)' }}
                               aria-label={`Strength tier ${club.tier} of 5`}
                             >
-                              T{club.tier}
+                              Tier {club.tier}
                             </span>
                           </button>
                         );

@@ -427,7 +427,10 @@ export function applyRoundEconomy(
   for (const club of world.clubs) {
     const budget = club.budget ?? defaultBudgetForTier(club.tier);
     // Sponsor income = base league deal plus any signed sponsor deals for this season.
-    const sponsor = roundMoney(sponsorIncome(club) + sponsorDealIncome(club, world.seasonNumber));
+    // Paid once per round, like wages, even when a club plays twice.
+    const sponsor = chargeWages
+      ? roundMoney(sponsorIncome(club) + sponsorDealIncome(club, world.seasonNumber))
+      : 0;
     const merch = chargeWages ? merchandiseIncome(club) : 0;
     merchByClub[club.id] = merch;
     const totalIncome = roundMoney((income.get(club.id) ?? 0) + sponsor + merch);

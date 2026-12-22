@@ -110,6 +110,34 @@ export interface RoundReview {
   isDerby?: boolean;
 }
 
+/**
+ * Adds the second match of a round (league after a cup tie) to the report of the first,
+ * so money, results and injuries of the whole round stay visible.
+ */
+export function mergeRoundReview(previous: RoundReview | undefined, next: RoundReview): RoundReview {
+  if (!previous || previous.seasonNumber !== next.seasonNumber || previous.round !== next.round) return next;
+  const sum = (a?: number, b?: number) =>
+    a === undefined && b === undefined ? undefined : Math.round(((a ?? 0) + (b ?? 0)) * 10) / 10;
+  const seen = new Set(next.results.map((r) => `${r.homeClubId}:${r.awayClubId}`));
+  return {
+    ...next,
+    cupRound: next.cupRound ?? previous.cupRound,
+    cupPrizeWon: sum(previous.cupPrizeWon, next.cupPrizeWon),
+    results: [...previous.results.filter((r) => !seen.has(`${r.homeClubId}:${r.awayClubId}`)), ...next.results],
+    injuries: [...previous.injuries, ...next.injuries],
+    trainingGains: [...previous.trainingGains, ...next.trainingGains],
+    wagesPaid: sum(previous.wagesPaid, next.wagesPaid) ?? 0,
+    attendance: next.attendance ?? previous.attendance,
+    gateIncome: sum(previous.gateIncome, next.gateIncome),
+    sponsorIncome: sum(previous.sponsorIncome, next.sponsorIncome),
+    matchIncome: sum(previous.matchIncome, next.matchIncome),
+    upkeep: sum(previous.upkeep, next.upkeep),
+    venueIncome: sum(previous.venueIncome, next.venueIncome),
+    merchIncome: sum(previous.merchIncome, next.merchIncome),
+    staffWages: sum(previous.staffWages, next.staffWages),
+  };
+}
+
 export type ThemeId = 'arena' | 'tactical' | 'editorial';
 export type DensityMode = 'compact' | 'comfortable';
 

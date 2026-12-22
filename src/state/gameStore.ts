@@ -134,6 +134,7 @@ import {
   getSaveGame,
   listSaveSlots,
   loadSettingsFromDb,
+  mergeRoundReview,
   parseImportedSave,
   putSaveGame,
   saveSettingsToDb,
@@ -2448,7 +2449,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       .filter((p) => p.clubId === managedId)
       .reduce((sum, p) => sum + p.amount, 0);
     const managedCupPrize = cupFinalPrize + cupRoundPrizeWon;
-    const roundReview: RoundReview = {
+    const matchReview: RoundReview = {
       seasonNumber: world.seasonNumber,
       round: targetRound,
       isPlayoff:
@@ -2530,7 +2531,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       matchSummaries: nextSummaries,
       seasonHistory: history,
       onboarding: save.onboarding ? { ...save.onboarding, firstMatchPlayed: true } : save.onboarding,
-      roundReview,
+      roundReview: mergeRoundReview(save.roundReview, matchReview),
       boardConfidence: confidenceAfterSeason ?? save.boardConfidence ?? TUNING.economy.confidenceStart,
       sacked: sackedAfterSeason ?? save.sacked ?? false,
       managerCareer: nextManagerCareer,
