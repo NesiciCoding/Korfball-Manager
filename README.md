@@ -74,6 +74,7 @@ src/
 - career flows: wages, training, injuries, youth intake, AI facility upgrades, promotion and relegation, the promotion play-off, board confidence and sacking, honours and news
 - season-end store flows: the promotion play-off history patch, a sacking and a new job, and the youth intake news
 - a five-season economy health check for both divisions, with two seeds by default
+- a ten-season player quality soak test: average rating per division, retirements, youth intake and AI squad sizes
 
 ## Tech stack
 
