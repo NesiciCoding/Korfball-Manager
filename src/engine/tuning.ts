@@ -119,6 +119,31 @@ export const TUNING = {
     seasonAgeFactorVeteran: 0.45,
     retireAge: 36,
   },
+  morale: {
+    /** Morale range (0-100, 50 = neutral). */
+    min: 15,
+    max: 98,
+    /** Morale change for a win, a draw and a loss. */
+    winGain: 3,
+    drawGain: 1,
+    lossDrop: 3,
+    /** Playing this many minutes in a match adds morale. */
+    playingTimeMinutes: 15,
+    playingTimeBonus: 2,
+    /** Good players (rating at or above this) lose morale when they sit on the bench. */
+    benchGoodRating: 62,
+    benchGoodDrop: 2,
+    /** Other bench players recover a little morale each round. */
+    benchRecovery: 1,
+    /** After this many losses in a row, a loss costs extra morale. */
+    lossStreakThreshold: 3,
+    lossStreakExtraDrop: 2,
+    /** Below this morale a player is unhappy: form and training drop, contract talks get harder. */
+    lowThreshold: 35,
+    lowFormPenalty: 1,
+    lowTrainingMultiplier: 0.7,
+    lowWageMultiplier: 1.15,
+  },
   contracts: {
     /** Initial contract length in seasons for new players (min and max, inclusive). */
     initialMinYears: 2,

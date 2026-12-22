@@ -187,8 +187,13 @@ export function renewalWageDemand(player: Player, division = 1, stats?: PlayerSe
   const c = TUNING.contracts;
   const base = basePlayerWage(player, division);
   const current = player.wage ?? base;
-  const multiplier = hadStrongSeason(player, stats) ? c.strongSeasonWageMultiplier : c.normalWageMultiplier;
-  return Math.max(roundWage(current), roundWage(base * multiplier));
+  const seasonMultiplier = hadStrongSeason(player, stats)
+    ? c.strongSeasonWageMultiplier
+    : c.normalWageMultiplier;
+  // Unhappy players drive a harder bargain.
+  const moraleMultiplier =
+    player.morale < TUNING.morale.lowThreshold ? TUNING.morale.lowWageMultiplier : 1;
+  return Math.max(roundWage(current), roundWage(base * seasonMultiplier * moraleMultiplier));
 }
 
 /** Returns a renewed copy of the player with a new wage and contract end season. */
@@ -583,7 +588,9 @@ export function applyWeeklyTraining(club: Club, rng: SeededRng, report?: Conditi
     if (ageFactor > 0) {
       const ovr = getOverallRating(p);
       if (ovr < p.potential) {
-        const chance = g.weeklyTrainChance * focusGrowthMultiplier(focus, p.age) * ageFactor;
+        const moraleFactor =
+          p.morale < TUNING.morale.lowThreshold ? TUNING.morale.lowTrainingMultiplier : 1;
+        const chance = g.weeklyTrainChance * focusGrowthMultiplier(focus, p.age) * ageFactor * moraleFactor;
         if (rng.chance(chance)) {
           const keys = focusKeys(focus);
           const key = rng.pick(keys);
@@ -622,11 +629,31 @@ export function applyPostMatchConditions(
 ): void {
   const results = Array.isArray(resultsInput) ? resultsInput : [resultsInput];
   const inj = TUNING.injuries;
+  const moraleCfg = TUNING.morale;
   // Map every player who played this round to their match result and team side.
   const played = new Map<string, { result: MatchResult; side: 'home' | 'away' }>();
   for (const result of results) {
     for (const [playerId, ps] of Object.entries(result.playerStats)) {
       if (ps.secondsPlayed > 0) played.set(playerId, { result, side: ps.team });
+    }
+  }
+  // Track consecutive losses per club: a losing run drags team morale down.
+  const clubById = new Map(world.clubs.map((c) => [c.id, c]));
+  const recordOutcome = (clubId: string, outcome: 'win' | 'draw' | 'loss') => {
+    const team = clubById.get(clubId);
+    if (!team) return;
+    team.lossStreak = outcome === 'loss' ? (team.lossStreak ?? 0) + 1 : 0;
+  };
+  for (const result of results) {
+    if (result.homeGoals > result.awayGoals) {
+      recordOutcome(result.homeClubId, 'win');
+      recordOutcome(result.awayClubId, 'loss');
+    } else if (result.awayGoals > result.homeGoals) {
+      recordOutcome(result.homeClubId, 'loss');
+      recordOutcome(result.awayClubId, 'win');
+    } else {
+      recordOutcome(result.homeClubId, 'draw');
+      recordOutcome(result.awayClubId, 'draw');
     }
   }
 
@@ -658,8 +685,19 @@ export function applyPostMatchConditions(
 
         const ratingDelta = Math.round(clamp((ps.matchRating - 6.5) * 5, -8, 8));
         p.form = Math.round(clamp(p.form + ratingDelta, 20, 95));
-        const didNotLose = side === 'home' ? result.homeGoals >= result.awayGoals : result.awayGoals >= result.homeGoals;
-        p.morale = Math.round(clamp(p.morale + (didNotLose ? 3 : -2) + ratingDelta * 0.4, 15, 98));
+        const teamGoals = side === 'home' ? result.homeGoals : result.awayGoals;
+        const opponentGoals = side === 'home' ? result.awayGoals : result.homeGoals;
+        const won = teamGoals > opponentGoals;
+        const drew = teamGoals === opponentGoals;
+        let moraleDelta = won ? moraleCfg.winGain : drew ? moraleCfg.drawGain : -moraleCfg.lossDrop;
+        if (minutes >= moraleCfg.playingTimeMinutes) moraleDelta += moraleCfg.playingTimeBonus;
+        if (!won && !drew && (club.lossStreak ?? 0) >= moraleCfg.lossStreakThreshold) {
+          moraleDelta -= moraleCfg.lossStreakExtraDrop;
+        }
+        p.morale = Math.round(clamp(p.morale + moraleDelta + ratingDelta * 0.4, moraleCfg.min, moraleCfg.max));
+        if (p.morale < moraleCfg.lowThreshold) {
+          p.form = Math.round(clamp(p.form - moraleCfg.lowFormPenalty, 20, 95));
+        }
 
         const risk =
           p.fitness < inj.lowFitnessBelow
@@ -670,13 +708,20 @@ export function applyPostMatchConditions(
         const injuryRoll = risk * (focus === 'fitness' ? inj.fitnessFocusMultiplier : 1);
         if (rng.chance(injuryRoll)) {
           p.injuryMatches = rng.int(inj.minMatches, inj.maxMatches);
-          p.morale = Math.round(clamp(p.morale - 8, 15, 98));
+          p.morale = Math.round(clamp(p.morale - 8, moraleCfg.min, moraleCfg.max));
           report?.injuries.push({ playerId: p.id, clubId: club.id, matches: p.injuryMatches });
         }
       } else if (fullRound) {
         // Bench players and other clubs drift toward neutral form.
         p.form = Math.round(clamp(p.form + (50 - p.form) * 0.15, 20, 95));
-        p.morale = Math.round(clamp(p.morale + 1, 15, 98));
+        // Good players do not like sitting on the bench; other bench players stay calm.
+        const goodPlayer = getOverallRating(p) >= moraleCfg.benchGoodRating;
+        p.morale = Math.round(
+          clamp(p.morale + (goodPlayer ? -moraleCfg.benchGoodDrop : moraleCfg.benchRecovery), moraleCfg.min, moraleCfg.max),
+        );
+        if (p.morale < moraleCfg.lowThreshold) {
+          p.form = Math.round(clamp(p.form - moraleCfg.lowFormPenalty, 20, 95));
+        }
       }
     }
 

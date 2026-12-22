@@ -511,7 +511,12 @@ export function SquadView() {
             <div className="text-right text-xs">
               <div>Fitness: <strong>{selectedPlayer.fitness}%</strong></div>
               <div>Form: <strong>{selectedPlayer.form}</strong></div>
-              <div>Morale: <strong>{selectedPlayer.morale}</strong></div>
+              <div>
+                Morale: <strong>{selectedPlayer.morale}</strong>
+                {selectedPlayer.morale < TUNING.morale.lowThreshold && (
+                  <span style={{ color: 'var(--km-bad)' }}> low</span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -581,6 +586,11 @@ export function SquadView() {
                 Offer renewal
               </button>
             </div>
+            {selectedPlayer.morale < TUNING.morale.lowThreshold && (
+              <div className="mt-1.5 text-[10px]" style={{ color: 'var(--km-bad)' }}>
+                Low morale: form and training drop, and the player asks for a bigger wage to renew.
+              </div>
+            )}
             {contractNotice && (
               <div
                 role="status"

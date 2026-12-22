@@ -106,6 +106,8 @@ export interface Club {
   trainingFocus?: TrainingFocus;
   /** Facility level (1-5). Higher levels add home match income. */
   facilityLevel?: number;
+  /** Consecutive losses in the current run (reset by a win or draw). */
+  lossStreak?: number;
 }
 
 export interface VakLineup {
