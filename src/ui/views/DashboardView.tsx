@@ -7,6 +7,7 @@ import {
   BOARD_REQUEST_KINDS,
   activeBoardPromiseCount,
   PREPARATION_OPTIONS,
+  venueName,
   openMediaQuestion,
   preparationOf,
   scoutedWeakSpots,
@@ -780,7 +781,7 @@ export function DashboardView() {
         className="flex w-full flex-wrap gap-x-4 rounded-lg border px-3 py-2 text-left text-xs"
         style={{ backgroundColor: 'var(--km-bg-elevated)', borderColor: 'var(--km-border)' }}
       >
-        <strong>{club.identity.arena}</strong>
+        <strong>{venueName(club)}</strong>
         <span>Hall level {club.facilityLevel ?? 1}</span>
         <span>{fansOf(club).members} members</span>
         <span>Fan mood {Math.round(fansOf(club).mood)}/100</span>
