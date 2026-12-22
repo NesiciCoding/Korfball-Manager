@@ -6,6 +6,7 @@ import {
   BOARD_REQUEST_INFO,
   BOARD_REQUEST_KINDS,
   activeBoardPromiseCount,
+  fanGrowthTarget,
   boardPromiseProgress,
   boardRequestsUsedInSeason,
   boardTargetLabel,
@@ -663,7 +664,9 @@ export function DashboardView() {
                 const label =
                   kind === 'young_player_minutes'
                     ? `Give a U${TUNING.board.promiseYoungMaxAge + 1} player ${TUNING.board.promiseYoungMatches} matches`
-                    : cupComp
+                    : kind === 'fan_growth'
+                      ? `Grow membership to ${fanGrowthTarget(club)}`
+                      : cupComp
                       ? cupTargetLabel(cupPromiseTarget, cupComp.cup.totalRounds, cupComp.cup.playInRound ?? false)
                       : `Reach cup round ${cupPromiseTarget}`;
                 return (

@@ -1,6 +1,7 @@
 import { clamp } from '../rng';
 import { TUNING } from '../tuning';
 import { facilityLevel, facilityUpgradeCost } from './career';
+import { fansOf } from './fans';
 import type { Club, CupCompetition, Player } from '../types';
 
 export type BoardRequestKind =
@@ -9,7 +10,7 @@ export type BoardRequestKind =
   | 'transfer_budget'
   | 'youth_investment';
 
-export type BoardPromiseKind = 'young_player_minutes' | 'cup_round';
+export type BoardPromiseKind = 'young_player_minutes' | 'cup_round' | 'fan_growth';
 
 export interface BoardRequestRecord {
   id: string;
@@ -32,6 +33,8 @@ export interface BoardPromise {
   targetMatches?: number;
   /** Target cup round number for the cup-round promise. */
   targetRound?: number;
+  /** Membership the club must reach for the fan-growth promise. */
+  targetMembers?: number;
   status: 'active' | 'kept' | 'failed';
   resultText?: string;
 }
@@ -46,6 +49,7 @@ export const BOARD_REQUEST_KINDS: readonly BoardRequestKind[] = [
 export const BOARD_PROMISE_KINDS: readonly BoardPromiseKind[] = [
   'young_player_minutes',
   'cup_round',
+  'fan_growth',
 ];
 
 export const BOARD_REQUEST_INFO: Record<
@@ -200,14 +204,20 @@ export function boardPromiseLabel(promise: BoardPromise): string {
   if (promise.kind === 'young_player_minutes') {
     return `Give a U${TUNING.board.promiseYoungMaxAge + 1} player at least ${promise.targetMatches ?? TUNING.board.promiseYoungMatches} league matches`;
   }
+  if (promise.kind === 'fan_growth') return `Grow the club to ${promise.targetMembers ?? 0} members`;
   return `Reach cup round ${promise.targetRound ?? 1}`;
+}
+
+/** Membership a fan-growth promise asks for, from the club's current membership. */
+export function fanGrowthTarget(club: Pick<Club, 'fans' | 'tier'>): number {
+  return Math.round(fansOf(club).members * (1 + TUNING.board.promiseFanGrowth));
 }
 
 /** Creates a new promise for the current season. */
 export function createBoardPromise(
   kind: BoardPromiseKind,
   seasonNumber: number,
-  options: { targetRound?: number; targetMatches?: number } = {},
+  options: { targetRound?: number; targetMatches?: number; targetMembers?: number } = {},
 ): BoardPromise {
   if (kind === 'young_player_minutes') {
     return {
@@ -215,6 +225,15 @@ export function createBoardPromise(
       seasonNumber,
       kind,
       targetMatches: options.targetMatches ?? TUNING.board.promiseYoungMatches,
+      status: 'active',
+    };
+  }
+  if (kind === 'fan_growth') {
+    return {
+      id: `promise-s${seasonNumber}-fans`,
+      seasonNumber,
+      kind,
+      targetMembers: options.targetMembers ?? 0,
       status: 'active',
     };
   }
@@ -304,6 +323,11 @@ export function evaluateBoardPromises(
       detail = best
         ? `${best.name} played ${best.matches} matches (needed ${needed})`
         : `no U${maxAge + 1} player got a match`;
+    } else if (promise.kind === 'fan_growth') {
+      const needed = promise.targetMembers ?? 0;
+      const members = fansOf(ctx.club).members;
+      ok = members >= needed;
+      detail = `${members} members (needed ${needed})`;
     } else {
       const targetRound = promise.targetRound ?? 1;
       ok = reachedRound >= targetRound;
@@ -367,6 +391,11 @@ export function boardPromiseProgress(
       progress: `Best U${maxAge + 1} player: ${best}/${needed} matches`,
       done: best >= needed,
     };
+  }
+  if (promise.kind === 'fan_growth') {
+    const needed = promise.targetMembers ?? 0;
+    const members = fansOf(ctx.club).members;
+    return { promise, label, progress: `Members: ${members}/${needed}`, done: members >= needed };
   }
   const target = promise.targetRound ?? 1;
   return {
