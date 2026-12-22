@@ -327,7 +327,7 @@ export function migrateSave(save: SaveGameData): SaveGameData {
         let clubId = `club-${nextNumber++}`;
         while (existingIds.has(clubId)) clubId = `club-${nextNumber++}`;
         existingIds.add(clubId);
-        const roster = createClubRoster(rng, clubId, tpl.tier);
+        const roster = createClubRoster(rng, clubId, tpl.tier, tpl.culture);
         world.clubs.push({
           id: clubId,
           name: tpl.name,
