@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { homeCrowd, partTier, venueEffects, venueName } from '../../engine';
 import type { Club, MatchEvent, MatchFrame } from '../../engine';
 import type { createLiveScene, MatchCamera } from './scene';
 
@@ -28,10 +29,25 @@ export function Match3D({ frame, events, tickMs, homeClub, awayClub, lowQuality,
         const styles = getComputedStyle(document.documentElement);
         scene.current = createLiveScene(host.current, lowQuality, {
           homeColor: homeClub.identity.primaryColor,
+          homeSecondary: homeClub.identity.secondaryColor,
           awayColor: awayClub.identity.primaryColor,
+          awaySecondary: awayClub.identity.secondaryColor,
           femaleColor: styles.getPropertyValue('--km-female').trim() || '#f472b6',
           maleColor: styles.getPropertyValue('--km-male').trim() || '#38bdf8',
           players: new Map([...homeClub.roster, ...awayClub.roster].map((p) => [p.id, p])),
+          hall: {
+            name: venueName(homeClub),
+            color: homeClub.identity.primaryColor,
+            homeCode: homeClub.identity.code,
+            awayCode: awayClub.identity.code,
+            level: homeClub.facilityLevel ?? 1,
+            capacity: venueEffects(homeClub).capacity,
+            attendance: homeCrowd(homeClub),
+            floorTier: partTier(homeClub, 'floor'),
+            lightsTier: partTier(homeClub, 'lights'),
+            scoreboardTier: partTier(homeClub, 'scoreboard'),
+            hospitalityTier: partTier(homeClub, 'hospitality'),
+          },
         });
         setReady((n) => n + 1);
       })
@@ -41,7 +57,7 @@ export function Match3D({ frame, events, tickMs, homeClub, awayClub, lowQuality,
       scene.current?.dispose();
       scene.current = null;
     };
-    // Rosters and colours do not change during a match.
+    // Rosters, colours and the hall do not change during a match.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [homeClub.id, awayClub.id, lowQuality]);
 
@@ -51,7 +67,7 @@ export function Match3D({ frame, events, tickMs, homeClub, awayClub, lowQuality,
   return (
     <div
       ref={host}
-      className="aspect-[100/58] min-h-60 w-full overflow-hidden rounded-lg"
+      className="aspect-[100/58] min-h-60 w-full min-w-0 overflow-hidden rounded-lg"
       role="img"
       aria-label={`3D view of the match, ${homeClub.name} ${frame.homeGoals}, ${awayClub.name} ${frame.awayGoals}`}
     />

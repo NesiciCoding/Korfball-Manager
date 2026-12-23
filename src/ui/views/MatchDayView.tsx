@@ -666,7 +666,7 @@ export function MatchDayView() {
 
       {/* Main Court + Commentary & Live Coaching */}
       <div className="grid gap-3 xl:grid-cols-3">
-        <div className="relative xl:col-span-2">
+        <div className="relative min-w-0 xl:col-span-2">
           <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
             {toggle('2D', !show3d, () => void updateSettings({ matchView: '2d' }))}
             {toggle('3D', show3d, () => {

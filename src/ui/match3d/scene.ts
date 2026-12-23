@@ -5,25 +5,44 @@ import { KORF_POSITIONS } from '../../engine';
 import type { MatchEvent, MatchFrame, Player } from '../../engine';
 import { KORF_HEIGHT, type Vec } from '../prototype3d/sim';
 import { BALL_RADIUS, CHEST, KORF_DEPTH, KORF_RADIUS, eventsSince, latestShot, passPath, RIM_AT, shotPath, toWorld, type BallPath } from './motion';
+import { createHall, type HallModel } from './hall';
+import { createPlayerMeshes, type PlayerLook } from './players';
+import { ACTION_MS, actionPose, stancePose, turnToward, type Action, type Stance } from './pose';
 
 export type MatchCamera = 'broadcast' | 'orbit';
 
 export interface SceneTeams {
   homeColor: string;
+  homeSecondary: string;
   awayColor: string;
+  awaySecondary: string;
   femaleColor: string;
   maleColor: string;
   players: Map<string, Player>;
+  hall: HallModel;
 }
 
 interface Body {
-  group: THREE.Group;
+  team: 'home' | 'away';
+  x: number;
+  z: number;
   target: Vec;
+  heading: number;
+  /** Running cycle, advanced by the distance covered. */
+  phase: number;
+  speed: number;
+  visible: boolean;
   jumpUntil: number;
+  action: { kind: Action; start: number } | null;
+  look: PlayerLook;
 }
 
 const JUMP_MS = 500;
 const TRAIL = 7;
+const SKIN = ['#f1c9a5', '#d6a37c', '#b07c55', '#8d5a3b'];
+const HAIR = ['#2b1d14', '#5a3a22', '#c99a4b', '#8a3b1c', '#171717'];
+/** Players closer to the ball holder than this raise an arm to defend. */
+const DEFEND_RANGE = 2.4;
 
 export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: SceneTeams) {
   const renderer = new THREE.WebGLRenderer({ antialias: !lowQuality });
@@ -57,10 +76,7 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
     scene.add(m);
     return m;
   };
-  mesh(new THREE.BoxGeometry(48, 0.2, 28), mat('#27496b'), 0, -0.11).receiveShadow = true;
-  mesh(new THREE.BoxGeometry(40, 0.02, 20), mat('#2f7fc4')).receiveShadow = true;
-  for (const z of [-10, 10]) mesh(new THREE.BoxGeometry(40, 0.03, 0.08), mat('#ffffff'), 0, 0.02, z);
-  for (const x of [-20, 0, 20]) mesh(new THREE.BoxGeometry(0.08, 0.03, 20), mat('#ffffff'), x, 0.02);
+  const hall = createHall(scene, teams.hall, lowQuality);
   const basket = new THREE.MeshLambertMaterial({ color: 0xfacc15, side: THREE.DoubleSide });
   for (const spot of [KORF_POSITIONS.left, KORF_POSITIONS.right]) {
     const { x, z } = toWorld(spot);
@@ -74,27 +90,39 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
     }
   }
 
-  const capsule = new THREE.CapsuleGeometry(0.3, 0.95, 4, 10);
-  const head = new THREE.SphereGeometry(0.18, 12, 10);
-  const ring = new THREE.TorusGeometry(0.48, 0.07, 6, 24);
+  const figures = createPlayerMeshes(scene, teams.players.size, lowQuality);
   const bodies = new Map<string, Body>();
   const addBody = (id: string, team: 'home' | 'away', at: Vec): Body => {
-    const group = new THREE.Group();
-    const body = new THREE.Mesh(capsule, mat(team === 'home' ? teams.homeColor : teams.awayColor));
-    body.position.y = 0.82;
-    const top = new THREE.Mesh(head, mat('#d6a37c'));
-    top.position.y = 1.78;
-    // The floor ring shows gender, in the same colours as the 2D view.
-    const base = new THREE.Mesh(ring, mat(teams.players.get(id)?.gender === 'F' ? teams.femaleColor : teams.maleColor));
-    base.rotation.x = Math.PI / 2;
-    base.position.y = 0.05;
-    body.castShadow = top.castShadow = true;
-    group.add(body, top, base);
-    group.position.set(at.x, 0, at.z);
-    scene.add(group);
-    const entry = { group, target: at, jumpUntil: 0 };
-    bodies.set(id, entry);
-    return entry;
+    const player = teams.players.get(id);
+    const hash = [...id].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) >>> 0, 7);
+    const body: Body = {
+      team,
+      x: at.x,
+      z: at.z,
+      target: at,
+      heading: 0,
+      phase: hash % 6,
+      speed: 0,
+      visible: true,
+      jumpUntil: 0,
+      action: null,
+      look: {
+        shirt: team === 'home' ? teams.homeColor : teams.awayColor,
+        shorts: team === 'home' ? teams.homeSecondary : teams.awaySecondary,
+        skin: SKIN[hash % SKIN.length]!,
+        hair: HAIR[(hash >>> 3) % HAIR.length]!,
+        // The floor ring shows gender, in the same colours as the 2D view.
+        ring: player?.gender === 'F' ? teams.femaleColor : teams.maleColor,
+        // Drawn a little larger than life, keeping the differences in height.
+        scale: ((player?.heightCm ?? 178) / 180) * 1.12,
+      },
+    };
+    bodies.set(id, body);
+    return body;
+  };
+  const act = (id: string | null | undefined, kind: Action, start: number) => {
+    const body = id ? bodies.get(id) : undefined;
+    if (body) body.action = { kind, start };
   };
 
   // Larger than a real ball, with a short trail, so it can be followed from the side line.
@@ -110,6 +138,7 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
   const halo = mesh(new THREE.TorusGeometry(0.62, 0.05, 6, 28), mat('#fde047'), 0, 0.08);
   halo.rotation.x = Math.PI / 2;
 
+
   let holderId: string | null = null;
   let flightKey = '';
   let lastEvent: MatchEvent | undefined;
@@ -120,13 +149,14 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
     const now = performance.now();
     const fresh = eventsSince(events, lastEvent);
     lastEvent = events[events.length - 1];
+    hall.setScore(frame.homeGoals, frame.awayGoals, now);
     const onCourt = new Set<string>();
     for (const p of frame.players) {
       onCourt.add(p.id);
       const at = toWorld(p);
       (bodies.get(p.id) ?? addBody(p.id, p.team, at)).target = at;
     }
-    for (const [id, body] of bodies) body.group.visible = onCourt.has(id);
+    for (const [id, body] of bodies) body.visible = onCourt.has(id);
     holderId = frame.ball.holderId;
 
     const flight = frame.ball.flight;
@@ -147,9 +177,18 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
       anim = { path: shotPath(origin, shot.scored, holder ?? origin), start: now, duration };
       const shooter = bodies.get(shot.shooterId);
       if (shooter) shooter.jumpUntil = now + JUMP_MS;
+      act(shot.shooterId, 'shoot', now);
       const rebounder = !shot.scored && holderId ? bodies.get(holderId) : undefined;
-      if (rebounder) rebounder.jumpUntil = now + duration + JUMP_MS / 2;
+      if (rebounder) {
+        rebounder.jumpUntil = now + duration + JUMP_MS / 2;
+        act(holderId, 'rebound', now + duration - ACTION_MS.rebound / 2);
+      }
     } else if (newFlight && flight.type === 'pass') {
+      const passer = frame.players.reduce<{ id: string; gap: number } | null>((best, p) => {
+        const gap = Math.hypot(p.x - flight.fromX, p.y - flight.fromY);
+        return !best || gap < best.gap ? { id: p.id, gap } : best;
+      }, null);
+      act(passer?.id, 'pass', now);
       anim = {
         path: passPath({ x: flight.fromX, y: flight.fromY }, { x: flight.toX, y: flight.toY }),
         start: now,
@@ -162,8 +201,8 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
   const setCamera = (mode: MatchCamera) => {
     cameraMode = mode;
     controls.enabled = mode === 'orbit';
-    controls.target.set(0, 1, 0);
-    camera.position.set(mode === 'orbit' ? -18 : 0, mode === 'orbit' ? 20 : 17, mode === 'orbit' ? 30 : 23);
+    controls.target.set(0, 2, 0);
+    camera.position.set(mode === 'orbit' ? -18 : 0, mode === 'orbit' ? 20 : 15, mode === 'orbit' ? 30 : 26);
     controls.update();
   };
   setCamera('broadcast');
@@ -187,15 +226,39 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
     last = now;
     // Glide toward the latest frame instead of jumping each simulated second.
     const ease = Math.min(1, dt * 7);
-    for (const body of bodies.values()) {
-      const { position } = body.group;
-      position.x += (body.target.x - position.x) * ease;
-      position.z += (body.target.z - position.z) * ease;
-      const left = body.jumpUntil - now;
-      position.y = left > 0 && left < JUMP_MS ? Math.sin((left / JUMP_MS) * Math.PI) * 0.55 : 0;
-    }
-
     const holder = holderId ? bodies.get(holderId) : undefined;
+    figures.begin();
+    for (const [id, body] of bodies) {
+      const dx = (body.target.x - body.x) * ease;
+      const dz = (body.target.z - body.z) * ease;
+      body.x += dx;
+      body.z += dz;
+      const speed = dt > 0 ? Math.hypot(dx, dz) / dt : 0;
+      body.speed += (speed - body.speed) * Math.min(1, dt * 8);
+      const running = body.speed > 0.7;
+      // Feet keep pace with the floor, but never blur.
+      body.phase += running ? Math.min(Math.hypot(dx, dz) * 3.2, dt * 16) : dt * 2;
+      // Face the way you run; standing still, face the ball.
+      const heading = running ? Math.atan2(dx, dz) : Math.atan2(ball.position.x - body.x, ball.position.z - body.z);
+      body.heading = turnToward(body.heading, heading, dt * 9);
+      if (!body.visible) continue;
+
+      let stance: Stance = running ? 'run' : 'idle';
+      if (id === holderId) stance = running ? 'run' : 'hold';
+      else if (!running && holder && holder.team !== body.team && Math.hypot(holder.x - body.x, holder.z - body.z) < DEFEND_RANGE) stance = 'defend';
+      let pose = stancePose(stance, body.phase);
+      if (body.action) {
+        const t = (now - body.action.start) / ACTION_MS[body.action.kind];
+        pose = actionPose(pose, body.action.kind, t);
+        if (t >= 1) body.action = null;
+      }
+      const left = body.jumpUntil - now;
+      const lift = left > 0 && left < JUMP_MS ? Math.sin((left / JUMP_MS) * Math.PI) * 0.55 : 0;
+      figures.add(body.x, lift, body.z, body.heading, pose, body.look);
+    }
+    figures.end();
+    hall.animate(now);
+
     const progress = anim ? (now - anim.start) / anim.duration : 1;
     if (anim && progress < 1) {
       const at = anim.path(Math.max(0, progress));
@@ -212,16 +275,23 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
     } else {
       anim = null;
       trail.forEach((t) => (t.visible = false));
-      if (holder) ball.position.set(holder.group.position.x + 0.45, CHEST, holder.group.position.z + 0.25);
+      // Held in front of the chest.
+      if (holder) {
+        ball.position.set(
+          holder.x + Math.sin(holder.heading) * 0.55,
+          CHEST * holder.look.scale,
+          holder.z + Math.cos(holder.heading) * 0.55,
+        );
+      }
     }
     halo.visible = !!holder && !anim;
-    if (holder) halo.position.set(holder.group.position.x, 0.08, holder.group.position.z);
+    if (holder) halo.position.set(holder.x, 0.08, holder.z);
 
     if (cameraMode === 'broadcast') {
       // A TV camera on the side line that pans with the ball. Narrow screens stand further back.
       const back = Math.max(1, 1.7 / camera.aspect);
       controls.target.x += (ball.position.x * 0.75 - controls.target.x) * Math.min(1, dt * 2);
-      camera.position.set(controls.target.x, 17 * back, 23 * back);
+      camera.position.set(controls.target.x, 15 * back, 26 * back);
       camera.lookAt(controls.target);
     } else controls.update();
     renderer.render(scene, camera);
@@ -235,6 +305,8 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
       cancelAnimationFrame(raf);
       observer.disconnect();
       controls.dispose();
+      figures.dispose();
+      hall.dispose();
       scene.traverse((o) => {
         if (o instanceof THREE.Mesh) {
           o.geometry.dispose();
