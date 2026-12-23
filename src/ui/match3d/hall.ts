@@ -1,5 +1,7 @@
 /** The home club's hall around the court, built from its venue data. */
 import * as THREE from 'three';
+import type { MatchFrame } from '../../engine';
+import { timeLeft } from './motion';
 
 export interface HallModel {
   name: string;
@@ -39,6 +41,39 @@ function textTexture(width: number, height: number) {
     ctx.textBaseline = 'middle';
     ctx.font = `800 ${Math.round(height * 0.55)}px system-ui, sans-serif`;
     ctx.fillText(text, width / 2, height / 2, width * 0.94);
+    texture.needsUpdate = true;
+  };
+  return { texture, write };
+}
+
+/** The last five seconds of a possession show in red. */
+const shotInk = (seconds: number) => (seconds <= 5 ? '#f87171' : '#4ade80');
+
+/** Score on top, time left and shot clock underneath. */
+function boardTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 448;
+  canvas.height = 208;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const write = (score: string, time: string, shot: number) => {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 448, 208);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fde047';
+    ctx.font = '800 68px system-ui, sans-serif';
+    ctx.fillText(score, 224, 56, 424);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 64px ui-monospace, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(time, 24, 150, 290);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = shotInk(shot);
+    ctx.font = '800 80px ui-monospace, monospace';
+    ctx.fillText(String(shot), 424, 150);
     texture.needsUpdate = true;
   };
   return { texture, write };
@@ -130,7 +165,23 @@ export function createHall(scene: THREE.Scene, m: HallModel, lowQuality: boolean
   };
   sign(16, 1.6, [640, 64], 0, height - 2.2)(m.name, m.color, '#ffffff');
   const size = 1 + m.scoreboardTier * 0.18;
-  const writeScore = sign(7 * size, 2 * size, [448, 128], -13, height - 5.6);
+  const board = boardTexture();
+  textures.push(board.texture);
+  const scoreboard = new THREE.Mesh(new THREE.PlaneGeometry(7 * size, 3.25 * size), new THREE.MeshBasicMaterial({ map: board.texture }));
+  scoreboard.position.set(-13, height - 5.4, -hz + 0.12);
+  group.add(scoreboard);
+
+  // A shot clock on a post behind each end line. Sprites turn to face any camera.
+  const shotClock = textTexture(128, 96);
+  textures.push(shotClock.texture);
+  const clockMaterial = new THREE.SpriteMaterial({ map: shotClock.texture });
+  for (const x of [-22, 22]) {
+    box(0.12, 2.2, 0.12, '#64748b', x, 1.1, -6);
+    const sprite = new THREE.Sprite(clockMaterial);
+    sprite.position.set(x, 2.8, -6);
+    sprite.scale.set(2, 1.5, 1);
+    group.add(sprite);
+  }
 
   // Hospitality: a lit balcony on the far wall that widens with each tier.
   if (m.hospitalityTier > 0) {
@@ -143,14 +194,21 @@ export function createHall(scene: THREE.Scene, m: HallModel, lowQuality: boolean
   for (const s of [-1, 1]) box(7, 0.5, 0.7, s < 0 ? m.color : '#64748b', s * 9, 0.25, 12);
 
   let score = '';
+  let shown = '';
   let cheerUntil = 0;
   return {
-    setScore: (home: number, away: number, now: number) => {
-      const next = `${m.homeCode} ${home} - ${away} ${m.awayCode}`;
-      if (next === score) return;
-      if (score) cheerUntil = now + 1200;
+    setBoard: (frame: MatchFrame, now: number) => {
+      const next = `${m.homeCode} ${frame.homeGoals} - ${frame.awayGoals} ${m.awayCode}`;
+      if (score && next !== score) cheerUntil = now + 1200;
       score = next;
-      writeScore(next, '#0f172a', '#fde047');
+      const time = timeLeft(frame.half, frame.second);
+      const shot = Math.ceil(frame.shotClock);
+      // Redraw only when something on the boards changes.
+      const key = `${next}|${time}|${shot}`;
+      if (key === shown) return;
+      shown = key;
+      board.write(next, time, shot);
+      shotClock.write(String(shot), '#0f172a', shotInk(shot));
     },
     /** The crowd jumps after a goal. */
     animate: (now: number) => {
@@ -163,6 +221,7 @@ export function createHall(scene: THREE.Scene, m: HallModel, lowQuality: boolean
           (o.material as THREE.Material).dispose();
         }
       });
+      clockMaterial.dispose();
       crowd.dispose();
       for (const t of textures) t.dispose();
       scene.remove(group);

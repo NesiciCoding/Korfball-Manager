@@ -3,6 +3,7 @@
  * everything vertical is worked out here from the match frames and events.
  * World space in metres: x along the court (-20 to 20), z across it (-10 to 10), y is height.
  */
+import { formatClock, RULES } from '../../engine';
 import { COURT, KORF_POSITIONS } from '../../engine';
 import type { MatchEvent, Vec2 } from '../../engine';
 import { arc, KORF_HEIGHT, type Vec } from '../prototype3d/sim';
@@ -69,4 +70,11 @@ export function shotPath(from: Vec2, scored: boolean, landing: Vec2): BallPath {
   const end = scored ? { ...korf, y: 2.4 } : toWorld(landing, HANDS);
   return (p) =>
     p < RIM_AT ? arc(start, rim, 2.4, p / RIM_AT) : arc(rim, end, scored ? 0 : 0.9, (p - RIM_AT) / (1 - RIM_AT));
+}
+
+/** Time left to play in the current half, as mm:ss. Overtime is golden goal, so it has no end. */
+export function timeLeft(half: 1 | 2 | 3, second: number): string {
+  if (half === 3) return 'GOLDEN GOAL';
+  const end = half === 1 ? RULES.HALF_DURATION_SECONDS : RULES.TOTAL_REGULATION_SECONDS;
+  return formatClock(Math.max(0, end - second));
 }

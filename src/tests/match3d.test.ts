@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateLeagueWorld, KorfballMatchSimulator, KORF_POSITIONS, type MatchEvent } from '../engine';
-import { eventsSince, korfNear, latestShot, passPath, RIM_AT, shotPath, toWorld } from '../ui/match3d/motion';
+import { eventsSince, korfNear, latestShot, passPath, RIM_AT, shotPath, timeLeft, toWorld } from '../ui/match3d/motion';
 import { actionPose, stancePose, turnToward } from '../ui/match3d/pose';
 
 const korf = KORF_POSITIONS.right;
@@ -57,5 +57,15 @@ describe('3D player poses', () => {
   it('turns the short way round', () => {
     expect(turnToward(3, -3, 0.1)).toBeCloseTo(3.1);
     expect(turnToward(0, 0.05, 1)).toBeCloseTo(0.05);
+  });
+});
+
+describe('3D scoreboard clock', () => {
+  it('counts down each half', () => {
+    expect(timeLeft(1, 0)).toBe('25:00');
+    expect(timeLeft(1, 61)).toBe('23:59');
+    expect(timeLeft(2, 1500)).toBe('25:00');
+    expect(timeLeft(2, 3000)).toBe('00:00');
+    expect(timeLeft(3, 3100)).toBe('GOLDEN GOAL');
   });
 });

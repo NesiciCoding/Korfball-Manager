@@ -149,7 +149,7 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
     const now = performance.now();
     const fresh = eventsSince(events, lastEvent);
     lastEvent = events[events.length - 1];
-    hall.setScore(frame.homeGoals, frame.awayGoals, now);
+    hall.setBoard(frame, now);
     const onCourt = new Set<string>();
     for (const p of frame.players) {
       onCourt.add(p.id);
