@@ -168,6 +168,8 @@ export interface UserSettings {
   squadViews?: SquadSavedView[];
   /** 3D venue detail; low helps older devices. */
   venueQuality?: 'high' | 'low';
+  /** How the live match is drawn; 2D unless chosen otherwise. */
+  matchView?: '2d' | '3d';
   theme: ThemeId;
   density: DensityMode;
   showGenderSymbols: boolean;
