@@ -26,7 +26,7 @@ The match engine simulates indoor korfball on an official 40 × 20 m court with 
 - **Saves.** The game saves to IndexedDB, keeps multiple save slots, exports and imports JSON backups, and migrates older saves to the current format (v18).
 - **Themes.** Three visual themes (Warm Indoor Arena, Sleek Tactical Dark Room, Crisp Editorial Daylight), table density options and a gender symbol option.
 
-A research prototype of a 3D match view opens with `?proto3d` in the address. See [docs/prototypes/3d-match.md](docs/prototypes/3d-match.md).
+Match Day has a **3D** switch above the court. A research prototype with a frame rate benchmark opens with `?proto3d` in the address. See [docs/prototypes/3d-match.md](docs/prototypes/3d-match.md).
 
 ## Run locally
 

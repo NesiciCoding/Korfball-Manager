@@ -30,8 +30,13 @@ import { useGameStore } from '../../state/gameStore';
 import { ClubBadge, GenderBadge, MatchRatingPill } from '../components/Badges';
 import { IconPause, IconPlay } from '../components/Icons';
 import { PitchCanvas } from '../pitch/PitchCanvas';
+import { Match3D } from '../match3d/Match3D';
+import { webglAvailable } from '../webgl';
 
 type SpeedMultiplier = 1 | 2 | 4 | 10;
+
+/** Real milliseconds between two simulation ticks at each speed. */
+const TICK_MS: Record<SpeedMultiplier, number> = { 1: 650, 2: 320, 4: 150, 10: 55 };
 
 interface BannerState {
   id: number;
@@ -57,7 +62,7 @@ export function MatchDayView() {
   const setActiveTab = useGameStore((s) => s.setActiveTab);
 
   const simRef = useRef<KorfballMatchSimulator | null>(null);
-  const lastEventCountRef = useRef(0);
+  const lastEventRef = useRef<MatchEvent | undefined>(undefined);
   const bannerCounterRef = useRef(0);
 
   const [tick, setTick] = useState(0);
@@ -67,6 +72,9 @@ export function MatchDayView() {
   const [completedResult, setCompletedResult] = useState<MatchResult | null>(null);
   const [savedFlag, setSavedFlag] = useState(false);
   const [banner, setBanner] = useState<BannerState | null>(null);
+  const [camera3d, setCamera3d] = useState<'broadcast' | 'orbit'>('broadcast');
+  const [no3d, setNo3d] = useState(false);
+  const updateSettings = useGameStore((s) => s.updateSettings);
   const [flashKind, setFlashKind] = useState<'goal_home' | 'goal_away' | 'defended' | 'vak_swap' | null>(null);
   const [coachTab, setCoachTab] = useState<'tactics' | 'subs' | 'matchups'>('tactics');
   const [subVak, setSubVak] = useState<VakId>('vak1');
@@ -135,7 +143,7 @@ export function MatchDayView() {
       return;
     }
     simRef.current = sim;
-    lastEventCountRef.current = 0;
+    lastEventRef.current = undefined;
     setCompletedResult(null);
     setSavedFlag(false);
     setPlaying(false);
@@ -147,10 +155,10 @@ export function MatchDayView() {
 
   // Helper to detect dramatic broadcast events.
   const inspectNewEvents = (events: MatchEvent[]) => {
-    if (events.length <= lastEventCountRef.current) return;
+    // The live state only holds the last 60 events, so compare the newest one, not the count.
     const latest = events[events.length - 1];
-    lastEventCountRef.current = events.length;
-    if (!latest) return;
+    if (!latest || latest === lastEventRef.current) return;
+    lastEventRef.current = latest;
 
     if (latest.type === 'goal' || latest.type === 'penalty_scored') {
       const teamName = latest.team === 'home' ? homeClub?.name : awayClub?.name;
@@ -226,7 +234,7 @@ export function MatchDayView() {
   // Main live playback timer.
   useEffect(() => {
     if (!playing || !simRef.current || completedResult) return;
-    const intervalMs = speed === 1 ? 650 : speed === 2 ? 320 : speed === 4 ? 150 : 55;
+    const intervalMs = TICK_MS[speed];
     const stepsPerTick = speed === 10 ? 3 : 1;
 
     const timer = window.setInterval(() => {
@@ -307,6 +315,23 @@ export function MatchDayView() {
   const live = sim.getLiveState();
   const frame = sim.getLiveFrame();
   void tick;
+
+  const show3d = settings.matchView === '3d' && !no3d;
+  const toggle = (label: string, active: boolean, onClick: () => void) => (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className="rounded border px-2 py-1 text-[11px] font-bold"
+      style={{
+        backgroundColor: active ? 'var(--km-accent)' : 'var(--km-surface)',
+        color: active ? 'var(--km-accent-ink)' : 'var(--km-text)',
+        borderColor: 'var(--km-border)',
+      }}
+    >
+      {label}
+    </button>
+  );
 
   const handleInstantSim = () => {
     setPlaying(false);
@@ -642,13 +667,47 @@ export function MatchDayView() {
       {/* Main Court + Commentary & Live Coaching */}
       <div className="grid gap-3 xl:grid-cols-3">
         <div className="relative xl:col-span-2">
-          <PitchCanvas
-            frame={frame}
-            homeClub={homeClub}
-            awayClub={awayClub}
-            showGenderSymbols={settings.showGenderSymbols}
-            flashKind={flashKind}
-          />
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+            {toggle('2D', !show3d, () => void updateSettings({ matchView: '2d' }))}
+            {toggle('3D', show3d, () => {
+              if (webglAvailable()) {
+                setNo3d(false);
+                void updateSettings({ matchView: '3d' });
+              } else setNo3d(true);
+            })}
+            {show3d && (
+              <>
+                <span aria-hidden="true" className="mx-1" />
+                {toggle('TV camera', camera3d === 'broadcast', () => setCamera3d('broadcast'))}
+                {toggle('Free camera', camera3d === 'orbit', () => setCamera3d('orbit'))}
+              </>
+            )}
+            {no3d && (
+              <span role="status" className="text-[11px]" style={{ color: 'var(--km-text-muted)' }}>
+                3D is not available on this device, so the match stays in 2D.
+              </span>
+            )}
+          </div>
+          {show3d ? (
+            <Match3D
+              frame={frame}
+              events={live.recentEvents}
+              tickMs={TICK_MS[speed]}
+              homeClub={homeClub}
+              awayClub={awayClub}
+              lowQuality={settings.venueQuality === 'low'}
+              camera={camera3d}
+              onFail={() => setNo3d(true)}
+            />
+          ) : (
+            <PitchCanvas
+              frame={frame}
+              homeClub={homeClub}
+              awayClub={awayClub}
+              showGenderSymbols={settings.showGenderSymbols}
+              flashKind={flashKind}
+            />
+          )}
           {banner && (
             <div
               key={banner.id}

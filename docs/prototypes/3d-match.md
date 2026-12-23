@@ -49,3 +49,11 @@ Open the game with `?proto3d` and press **Run 20 s benchmark**. It plays 16 play
 ## Go / no-go criteria
 
 Go if a mid-range phone holds 30 fps on low quality with 16 players, and testers follow shots at least as well as in 2D. Otherwise keep the 2D view.
+
+## Phone measurement and next step (December 2026)
+
+A phone held a stable 60 fps in all views at both quality settings, so the go criterion on performance is met.
+
+First real version, in the game: Match Day has a 2D/3D switch (2D stays the default) with a TV camera and a free camera. Positions and passes come from the match frames. Shot arcs come from the match events, so a goal always drops through the korf and a miss bounces off the rim to the rebound. Penalties are drawn from the spot. The code is in `src/ui/match3d`.
+
+Still open: animated players, the club's own hall around the court, and whether testers follow shots at least as well as in 2D.

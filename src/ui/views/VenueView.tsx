@@ -1,4 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
+import { webglAvailable } from '../webgl';
 import {
   applyVenueAction,
   checkVenueAction,
@@ -47,14 +48,6 @@ const PREVIEW_ROWS: Array<{ key: keyof VenueSnapshot; label: string; unit: strin
   { key: 'training', label: 'Training quality', unit: '%' },
   { key: 'upkeep', label: 'Upkeep per round', unit: 'k€', money: true, lowerIsBetter: true },
 ];
-
-function webglAvailable(): boolean {
-  try {
-    return !!document.createElement('canvas').getContext('webgl2');
-  } catch {
-    return false;
-  }
-}
 
 const format = (row: { unit: string; money?: boolean }, value: number) => (row.money ? `€${value}k` : `${value}${row.unit}`);
 
