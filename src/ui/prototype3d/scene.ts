@@ -52,9 +52,9 @@ export function createMatchScene(
   for (const z of [-10, 10]) add(new THREE.BoxGeometry(40, 0.03, 0.08), 0xffffff, 0, 0.02, z);
   for (const x of [-20, 0, 20]) add(new THREE.BoxGeometry(0.08, 0.03, 20), 0xffffff, x, 0.02, 0);
   for (const side of [-1, 1]) {
-    add(new THREE.CylinderGeometry(0.06, 0.06, KORF_HEIGHT, 8), 0xcbd5e1, side * KORF.x, KORF_HEIGHT / 2, KORF.z);
-    const rim = add(new THREE.TorusGeometry(0.22, 0.035, 8, 20), 0xfacc15, side * KORF.x - side * 0.25, KORF_HEIGHT, KORF.z);
-    rim.rotation.x = Math.PI / 2;
+    add(new THREE.CylinderGeometry(0.06, 0.06, KORF_HEIGHT, 8), 0xcbd5e1, side * (KORF.x + 0.25), KORF_HEIGHT / 2, KORF.z);
+    const basket = add(new THREE.CylinderGeometry(0.25, 0.25, 0.25, 20, 1, true), 0xfacc15, side * KORF.x, KORF_HEIGHT - 0.125, KORF.z);
+    (basket.material as THREE.Material).side = THREE.DoubleSide;
   }
 
   // A full match has 8 against 8: the second four of each side mirror on the other half.

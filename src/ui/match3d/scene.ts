@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { KORF_POSITIONS } from '../../engine';
 import type { MatchEvent, MatchFrame, Player } from '../../engine';
 import { KORF_HEIGHT, type Vec } from '../prototype3d/sim';
-import { CHEST, eventsSince, latestShot, passPath, RIM_AT, shotPath, toWorld, type BallPath } from './motion';
+import { BALL_RADIUS, CHEST, KORF_DEPTH, KORF_RADIUS, eventsSince, latestShot, passPath, RIM_AT, shotPath, toWorld, type BallPath } from './motion';
 
 export type MatchCamera = 'broadcast' | 'orbit';
 
@@ -61,10 +61,17 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
   mesh(new THREE.BoxGeometry(40, 0.02, 20), mat('#2f7fc4')).receiveShadow = true;
   for (const z of [-10, 10]) mesh(new THREE.BoxGeometry(40, 0.03, 0.08), mat('#ffffff'), 0, 0.02, z);
   for (const x of [-20, 0, 20]) mesh(new THREE.BoxGeometry(0.08, 0.03, 20), mat('#ffffff'), x, 0.02);
+  const basket = new THREE.MeshLambertMaterial({ color: 0xfacc15, side: THREE.DoubleSide });
   for (const spot of [KORF_POSITIONS.left, KORF_POSITIONS.right]) {
     const { x, z } = toWorld(spot);
-    mesh(new THREE.CylinderGeometry(0.06, 0.06, KORF_HEIGHT, 8), mat('#cbd5e1'), x, KORF_HEIGHT / 2, z);
-    mesh(new THREE.TorusGeometry(0.22, 0.04, 8, 20), mat('#facc15'), x, KORF_HEIGHT, z).rotation.x = Math.PI / 2;
+    // The post stands behind the basket, so the ball can drop through it.
+    const behind = x > 0 ? KORF_RADIUS : -KORF_RADIUS;
+    mesh(new THREE.CylinderGeometry(0.07, 0.07, KORF_HEIGHT, 8), mat('#cbd5e1'), x + behind, KORF_HEIGHT / 2, z);
+    // An open basket with a thicker edge top and bottom; the rim is at 3.5 m.
+    mesh(new THREE.CylinderGeometry(KORF_RADIUS, KORF_RADIUS, KORF_DEPTH, 24, 1, true), basket, x, KORF_HEIGHT - KORF_DEPTH / 2, z);
+    for (const y of [KORF_HEIGHT, KORF_HEIGHT - KORF_DEPTH]) {
+      mesh(new THREE.TorusGeometry(KORF_RADIUS, 0.05, 8, 24), mat('#eab308'), x, y, z).rotation.x = Math.PI / 2;
+    }
   }
 
   const capsule = new THREE.CapsuleGeometry(0.3, 0.95, 4, 10);
@@ -91,7 +98,7 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
   };
 
   // Larger than a real ball, with a short trail, so it can be followed from the side line.
-  const ballGeometry = new THREE.SphereGeometry(0.2, 16, 12);
+  const ballGeometry = new THREE.SphereGeometry(BALL_RADIUS, 16, 12);
   const ball = mesh(ballGeometry, mat('#fde047'), 0, CHEST);
   ball.castShadow = true;
   const trail = Array.from({ length: TRAIL }, (_, i) => {
@@ -205,7 +212,7 @@ export function createLiveScene(host: HTMLElement, lowQuality: boolean, teams: S
     } else {
       anim = null;
       trail.forEach((t) => (t.visible = false));
-      if (holder) ball.position.set(holder.group.position.x + 0.35, CHEST, holder.group.position.z + 0.2);
+      if (holder) ball.position.set(holder.group.position.x + 0.45, CHEST, holder.group.position.z + 0.25);
     }
     halo.visible = !!holder && !anim;
     if (holder) halo.position.set(holder.group.position.x, 0.08, holder.group.position.z);

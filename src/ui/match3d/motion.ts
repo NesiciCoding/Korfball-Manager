@@ -9,6 +9,10 @@ import { arc, KORF_HEIGHT, type Vec } from '../prototype3d/sim';
 
 export const HANDS = 2.1;
 export const CHEST = 1.4;
+/** Ball and korf are drawn larger than life so they read from the side line. */
+export const BALL_RADIUS = 0.3;
+export const KORF_RADIUS = 0.44;
+export const KORF_DEPTH = 0.45;
 
 export type BallPath = (p: number) => Vec;
 
@@ -61,8 +65,8 @@ export function shotPath(from: Vec2, scored: boolean, landing: Vec2): BallPath {
   const start = toWorld(from, HANDS);
   const korf = korfNear(from);
   const side = korf.x > 0 ? -1 : 1;
-  const rim = scored ? korf : { x: korf.x + side * 0.22, y: korf.y + 0.12, z: korf.z };
+  const rim = scored ? korf : { x: korf.x + side * KORF_RADIUS, y: korf.y + BALL_RADIUS * 0.7, z: korf.z };
   const end = scored ? { ...korf, y: 2.4 } : toWorld(landing, HANDS);
   return (p) =>
-    p < RIM_AT ? arc(start, rim, 2, p / RIM_AT) : arc(rim, end, scored ? 0 : 0.9, (p - RIM_AT) / (1 - RIM_AT));
+    p < RIM_AT ? arc(start, rim, 2.4, p / RIM_AT) : arc(rim, end, scored ? 0 : 0.9, (p - RIM_AT) / (1 - RIM_AT));
 }
