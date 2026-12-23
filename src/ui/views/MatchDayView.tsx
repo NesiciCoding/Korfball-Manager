@@ -31,6 +31,7 @@ import { ClubBadge, GenderBadge, MatchRatingPill } from '../components/Badges';
 import { IconPause, IconPlay } from '../components/Icons';
 import { PitchCanvas } from '../pitch/PitchCanvas';
 import { Match3D } from '../match3d/Match3D';
+import { timeLeft } from '../match3d/motion';
 import { webglAvailable } from '../webgl';
 
 type SpeedMultiplier = 1 | 2 | 4 | 10;
@@ -538,8 +539,8 @@ export function MatchDayView() {
                 {live.homeGoals} – {live.awayGoals}
               </div>
               <div className="flex items-center justify-center gap-2 text-[11px]">
-                <span className="font-mono font-bold" style={{ color: 'var(--km-accent)' }}>
-                  {live.half === 3 ? 'OT' : `H${live.half}`} · {formatClock(live.second)}
+                <span className="font-mono font-bold" style={{ color: 'var(--km-accent)' }} title="Time left in this half">
+                  {live.half === 3 ? 'OT' : `H${live.half}`} · {timeLeft(live.half, live.second)}
                 </span>
                 <span
                   className="rounded px-1.5 py-0.5 font-mono text-[10px] font-black"
@@ -666,7 +667,7 @@ export function MatchDayView() {
 
       {/* Main Court + Commentary & Live Coaching */}
       <div className="grid gap-3 xl:grid-cols-3">
-        <div className="relative xl:col-span-2">
+        <div className="relative min-w-0 xl:col-span-2">
           <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
             {toggle('2D', !show3d, () => void updateSettings({ matchView: '2d' }))}
             {toggle('3D', show3d, () => {

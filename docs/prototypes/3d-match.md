@@ -59,3 +59,9 @@ First real version, in the game: Match Day has a 2D/3D switch (2D stays the defa
 Still open: animated players, the club's own hall around the court, and whether testers follow shots at least as well as in 2D.
 
 Tester feedback: shots read almost as well as in 2D. The ball was made larger, and the flat rim became a deep basket.
+
+## Players and hall (December 2026)
+
+- Players are jointed figures built in code (`players.ts`, `pose.ts`): they run, face the ball, hold, pass, shoot, rebound and raise an arm to defend. All sixteen share instanced meshes.
+- The home club's hall stands around the court (`hall.ts`): stands sized to the seats, the crowd at the real attendance, floor, lamps, scoreboard with the live score, time left and shot clock (also behind each end line) and hospitality balcony from the venue upgrades. Away matches show the host's hall.
+- Frame rate with these has not yet been measured on a phone.
